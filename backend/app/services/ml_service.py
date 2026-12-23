@@ -24,7 +24,7 @@ FEATURE_NAMES: List[str] = [
 
 SEVERITY_SCORE = {"info": 0.1, "low": 0.3, "medium": 0.6, "high": 0.85, "critical": 1.0}
 CONF_SCORE = {"false_positive": 0.0, "low": 0.25, "medium": 0.6, "high": 0.9}
-HIGH_RISK_CATS = {"sql_injection", "xss", "command_injection", "ssrf", "path_traversal", "broken_auth"}
+HIGH_RISK_CATS = {"sql_injection", "xss", "command_injection", "code_injection", "ssrf", "path_traversal", "broken_auth"}
 
 
 def extract_features(finding: Finding) -> List[float]:

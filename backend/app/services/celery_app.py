@@ -1,9 +1,11 @@
 import logging
 from celery import Celery
 from app.core.config import get_settings
+from app.core.logging_config import setup_logging
 
-logger = logging.getLogger(__name__)
 settings = get_settings()
+setup_logging(settings.LOG_LEVEL)
+logger = logging.getLogger(__name__)
 
 celery_app = Celery(
     "safescope_workers",

@@ -30,11 +30,13 @@ def compute_correlation(sast: Finding, dast: Finding) -> Tuple[float, List[str],
         signals.append("matching_category")
         notes.append(f"Both scanners report category '{sast.category}'.")
 
-    # 2. CWE match
-    if sast.cwe_id and dast.cwe_id and sast.cwe_id.upper() == dast.cwe_id.upper():
+    # 2. CWE match (extract canonical CWE-<number> so Semgrep full descriptions match ZAP IDs)
+    s_cwe = re.search(r"CWE-\d+", sast.cwe_id or "", re.I)
+    d_cwe = re.search(r"CWE-\d+", dast.cwe_id or "", re.I)
+    if s_cwe and d_cwe and s_cwe.group(0).upper() == d_cwe.group(0).upper():
         score += 0.20
         signals.append("matching_cwe")
-        notes.append(f"Shared CWE identifier ({sast.cwe_id}).")
+        notes.append(f"Shared CWE identifier ({s_cwe.group(0).upper()}).")
 
     # 3. File path / endpoint semantic token overlap
     file_tokens = _tokenize(sast.file_path) | _tokenize(sast.evidence)

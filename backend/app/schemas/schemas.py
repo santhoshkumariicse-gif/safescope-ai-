@@ -117,6 +117,8 @@ class FindingOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     fingerprint: str
+    repository_id: Optional[int]
+    website_id: Optional[int]
     source: str
     rule_id: str
     category: str

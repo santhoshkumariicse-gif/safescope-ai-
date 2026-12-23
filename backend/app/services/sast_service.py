@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -52,14 +53,33 @@ def normalize_semgrep_output(raw_json: Dict[str, Any], repository_id: int | None
         metadata = extra.get("metadata") or {}
         cwe_raw = metadata.get("cwe")
         if isinstance(cwe_raw, list):
-            cwe_id = str(cwe_raw[0]) if cwe_raw else None
+            cwe_str = str(cwe_raw[0]) if cwe_raw else None
         else:
-            cwe_id = str(cwe_raw) if cwe_raw else None
+            cwe_str = str(cwe_raw) if cwe_raw else None
+        if cwe_str:
+            m = re.search(r"CWE-\d+", cwe_str, re.I)
+            cwe_id = m.group(0).upper() if m else cwe_str[:40]
+        else:
+            cwe_id = None
 
         file_path = item.get("path")
         start = item.get("start") or {}
+        end = item.get("end") or {}
         line_number = start.get("line")
         snippet = (extra.get("lines") or "").strip()[:1500]
+        if snippet.lower() == "requires login" and file_path and line_number:
+            # Read actual snippet locally from the authorized file without Semgrep cloud login
+            try:
+                p = Path(file_path)
+                if p.exists() and p.is_file():
+                    file_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                    s_idx = max(0, int(line_number) - 1)
+                    e_idx = min(len(file_lines), int(end.get("line") or line_number))
+                    snippet = "\n".join(file_lines[s_idx:e_idx]).strip()[:1500]
+            except OSError:
+                snippet = ""
+        if snippet.lower() == "requires login":
+            snippet = ""
         raw_sev = extra.get("severity")
         category = normalize_category(f"{rule_id} {message} {cwe_id or ''}")
         fingerprint = compute_fingerprint("semgrep", rule_id, file_path=file_path, line_number=line_number)
@@ -107,7 +127,7 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
     cmd = [
         semgrep_bin,
         "--config",
-        "auto",
+        "p/owasp-top-ten",
         "--json",
         "--quiet",
         "--no-git-ignore",

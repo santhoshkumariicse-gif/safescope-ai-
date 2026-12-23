@@ -29,6 +29,8 @@ def upsert_finding(db: Session, data: dict) -> tuple[Finding, str]:
     existing.seen_count += 1
     existing.scan_job_id = data.get("scan_job_id", existing.scan_job_id)
     existing.evidence = data.get("evidence") or existing.evidence
+    if data.get("category") and data["category"] != "other":
+        existing.category = data["category"]
 
     if existing.lifecycle_status == "fixed":
         existing.lifecycle_status = "reopened"
