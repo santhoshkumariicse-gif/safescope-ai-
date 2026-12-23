@@ -37,12 +37,18 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save Markdown summary table
+    # Save Markdown summary table (zero external tabulate dependency)
+    headers = list(df.columns)
+    lines = [
+        "# Measured E1–E5 Experimental Summary",
+        "",
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join(["---"] * len(headers)) + " |",
+    ]
+    for _, row in df.iterrows():
+        lines.append("| " + " | ".join(str(row[c]) for c in headers) + " |")
     md_path = out_dir / "evaluation_summary.md"
-    md_path.write_text(
-        "# Measured E1–E5 Experimental Summary\n\n" + df.to_markdown(index=False) + "\n",
-        encoding="utf-8",
-    )
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # Generate comparison bar chart (Precision / Recall / F1)
     fig, ax = plt.subplots(figsize=(8, 4.5))

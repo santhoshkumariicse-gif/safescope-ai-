@@ -1,0 +1,82 @@
+﻿{
+  "rows": [
+    {
+      "experiment": "E1_Semgrep_Only",
+      "total_alerts": 20,
+      "tp_confirmed": 17,
+      "fp_noise": 0,
+      "needs_review": 3,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "false_positive_rate": 0.0,
+      "duplicate_findings": 0,
+      "median_scan_duration_sec": 41.17,
+      "ml_pr_auc": ""
+    },
+    {
+      "experiment": "E2_OWASP_ZAP_Passive_Only",
+      "total_alerts": 197,
+      "tp_confirmed": 0,
+      "fp_noise": 53,
+      "needs_review": 144,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1_score": 0.0,
+      "false_positive_rate": 1.0,
+      "duplicate_findings": 3,
+      "median_scan_duration_sec": 11.53,
+      "ml_pr_auc": ""
+    },
+    {
+      "experiment": "E3_Combined_SAST_DAST",
+      "total_alerts": 217,
+      "tp_confirmed": 17,
+      "fp_noise": 53,
+      "needs_review": 147,
+      "precision": 0.2429,
+      "recall": 1.0,
+      "f1_score": 0.3908,
+      "false_positive_rate": 1.0,
+      "duplicate_findings": 3,
+      "median_scan_duration_sec": 40.18,
+      "ml_pr_auc": ""
+    },
+    {
+      "experiment": "E4_With_Correlation",
+      "total_alerts": 217,
+      "tp_confirmed": 17,
+      "fp_noise": 53,
+      "needs_review": 147,
+      "precision": 0.2429,
+      "recall": 1.0,
+      "f1_score": 0.3908,
+      "false_positive_rate": 1.0,
+      "duplicate_findings": 3,
+      "median_scan_duration_sec": 40.18,
+      "ml_pr_auc": ""
+    },
+    {
+      "experiment": "E5_SafeScope_RF_Prioritized",
+      "total_alerts": 12,
+      "tp_confirmed": 12,
+      "fp_noise": 0,
+      "needs_review": 0,
+      "precision": 1.0,
+      "recall": 0.7059,
+      "f1_score": 0.8276,
+      "false_positive_rate": 0.0,
+      "duplicate_findings": 3,
+      "median_scan_duration_sec": 40.18,
+      "ml_pr_auc": 0.3333
+    }
+  ],
+  "evaluated_corr_pairs": 3940,
+  "corr_matches": 0,
+  "zap_raw_total": 200,
+  "zap_unique_urls": 197,
+  "zap_distinct_rules": 3,
+  "zap_repeated_urls": 194,
+  "sast_scans_completed": 8,
+  "dast_scans_completed": 2
+}
