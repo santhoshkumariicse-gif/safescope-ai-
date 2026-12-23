@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Environment & Secrets (NEVER commit real secrets!)
+.env
+backend/.env
+frontend/.env
+*.pem
+*.key
+
+# Local Databases & Runtime Files
+*.db
+*.sqlite
+*.sqlite3
+backend/data/
+backend/reports_output/
+logs/
+*.log
+
+# ML Artifacts & Large Datasets (keep README/schemas tracked)
+ml/artifacts/*.joblib
+ml/artifacts/*.pkl
+ml/datasets/raw/*.json
+ml/datasets/raw/*.csv
+
+# IDE & OS
+.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
