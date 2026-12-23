@@ -1,0 +1,369 @@
+import hashlib
+import hmac
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+
+# Configure isolated test environment BEFORE importing app modules
+TEST_TMP = tempfile.mkdtemp(prefix="safescope_test_")
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_TMP}/test.db"
+os.environ["REPORTS_DIR"] = f"{TEST_TMP}/reports"
+os.environ["SEMGREP_ALLOWED_BASE_DIR"] = f"{TEST_TMP}/workspaces"
+os.environ["GITHUB_WEBHOOK_SECRET"] = "test-webhook-secret"
+os.environ["SECRET_KEY"] = "test-jwt-secret-key-at-least-32-chars"
+os.environ["ZAP_ALLOW_LOCAL_TESTING_TARGETS"] = "false"
+os.environ["USE_CELERY_WORKERS"] = "false"
+
+Path(os.environ["SEMGREP_ALLOWED_BASE_DIR"]).mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.core.config import get_settings  # noqa: E402
+get_settings.cache_clear()
+
+from app.core.database import SessionLocal, init_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models.models import Finding  # noqa: E402
+from app.services.correlation_engine import compute_correlation  # noqa: E402
+from app.services.dast_service import normalize_zap_alerts, run_zap_scan  # noqa: E402
+from app.services.sast_service import normalize_semgrep_output, resolve_safe_repo_path  # noqa: E402
+from app.utils.lifecycle import upsert_finding  # noqa: E402
+from app.utils.url_validator import validate_target_url  # noqa: E402
+
+init_db()
+client = TestClient(app)
+
+
+def _sign(body: bytes, secret: str = "test-webhook-secret") -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def test_health_endpoint():
+    r = client.get("/api/v1/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
+def test_auth_rbac_and_repositories():
+    # First registered user becomes admin
+    r1 = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Admin User", "email": "admin@example.com", "password": "StrongPassword123"},
+    )
+    assert r1.status_code == 201, r1.text
+    admin_token = r1.json()["access_token"]
+    assert r1.json()["user"]["role"] == "admin"
+
+    # Second registered user becomes analyst
+    r2 = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "Analyst User", "email": "analyst@example.com", "password": "StrongPassword123"},
+    )
+    assert r2.status_code == 201
+    analyst_token = r2.json()["access_token"]
+    assert r2.json()["user"]["role"] == "analyst"
+
+    # Analyst cannot access admin user list
+    r_deny = client.get("/api/v1/users", headers={"Authorization": f"Bearer {analyst_token}"})
+    assert r_deny.status_code == 403
+
+    # Admin can access user list
+    r_ok = client.get("/api/v1/users", headers={"Authorization": f"Bearer {admin_token}"})
+    assert r_ok.status_code == 200
+    assert len(r_ok.json()) >= 2
+
+    # Unauthenticated repository request rejected
+    assert client.get("/api/v1/repositories").status_code == 401
+
+    # Unauthorized repo flag rejected
+    r_unauth = client.post(
+        "/api/v1/repositories",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "name": "unauthorized-repo",
+            "github_url": "https://github.com/org/demo",
+            "is_authorized": False,
+        },
+    )
+    assert r_unauth.status_code == 400
+
+    # Authorized repo succeeds
+    r_repo = client.post(
+        "/api/v1/repositories",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "name": "juice-shop-test",
+            "github_url": "https://github.com/test-org/juice-shop-test",
+            "is_authorized": True,
+        },
+    )
+    assert r_repo.status_code == 201
+
+
+def test_ssrf_and_url_validator():
+    ok, _ = validate_target_url("http://127.0.0.1:3000", allow_local_testing_targets=False)
+    assert not ok
+    ok, _ = validate_target_url("http://169.254.169.254/latest/meta-data/", allow_local_testing_targets=True)
+    assert not ok
+    ok, _ = validate_target_url("http://10.0.0.5/admin", allow_local_testing_targets=False)
+    assert not ok
+    ok, _ = validate_target_url("file:///etc/passwd", allow_local_testing_targets=True)
+    assert not ok
+    ok, _ = validate_target_url("http://localhost:3000", allow_local_testing_targets=True)
+    assert ok
+
+
+def test_website_ownership_and_active_scan_gates():
+    login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # Private IP rejected by API
+    r_bad = client.post(
+        "/api/v1/websites",
+        headers=headers,
+        json={"name": "Internal", "url": "http://192.168.1.10", "environment": "staging"},
+    )
+    assert r_bad.status_code == 400
+
+    # Production active scan rejected
+    r_prod = client.post(
+        "/api/v1/websites",
+        headers=headers,
+        json={
+            "name": "Prod",
+            "url": "https://example.com",
+            "environment": "production",
+            "active_scan_approved": True,
+        },
+    )
+    assert r_prod.status_code == 400
+
+    # DAST unverified ownership rejected
+    with pytest.raises(PermissionError):
+        run_zap_scan("https://example.com", "passive", 1, 1, ownership_verified=False, active_scan_approved=False)
+
+
+def test_github_webhook_hmac_and_deduplication():
+    payload = {
+        "ref": "refs/heads/main",
+        "after": "abcdef1234567890",
+        "repository": {"full_name": "test-org/unlinked-repo"},
+        "commits": [{"added": ["src/search.js"], "modified": ["src/app.js"], "removed": []}],
+    }
+    raw = json.dumps(payload).encode("utf-8")
+
+    # Invalid signature rejected
+    r_bad = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-001",
+            "X-Hub-Signature-256": "sha256=deadbeef",
+        },
+    )
+    assert r_bad.status_code == 401
+
+    # Valid signature accepted
+    r_ok = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-001",
+            "X-Hub-Signature-256": _sign(raw),
+        },
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "recorded_no_linked_repo"
+
+    # Duplicate delivery ignored
+    r_dup = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-001",
+            "X-Hub-Signature-256": _sign(raw),
+        },
+    )
+    assert r_dup.status_code == 200
+    assert r_dup.json()["status"] == "duplicate_ignored"
+
+
+def test_semgrep_path_traversal_and_normalizer():
+    with pytest.raises(ValueError):
+        resolve_safe_repo_path("C:/Windows/System32")
+
+    raw_semgrep = {
+        "results": [
+            {
+                "check_id": "js.security.sql-injection",
+                "path": "src/routes/search.js",
+                "start": {"line": 42},
+                "extra": {
+                    "message": "Potential SQL Injection via string concatenation",
+                    "severity": "ERROR",
+                    "lines": "const query = 'SELECT * FROM products WHERE q=' + req.query.q;",
+                    "metadata": {"cwe": ["CWE-89"], "confidence": "HIGH"},
+                },
+            }
+        ]
+    }
+    normalized = normalize_semgrep_output(raw_semgrep, repository_id=1, scan_job_id=1)
+    assert len(normalized) == 1
+    assert normalized[0]["category"] == "sql_injection"
+    assert normalized[0]["severity"] == "high"
+    assert normalized[0]["verification_status"] == "unverified"
+
+
+def test_zap_normalizer_and_correlation_without_auto_confirm():
+    alerts = [
+        {
+            "pluginId": "40018",
+            "name": "SQL Injection",
+            "description": "SQL injection may be possible on search parameter.",
+            "cweid": "89",
+            "url": "http://localhost:3000/rest/products/search?q=test",
+            "method": "GET",
+            "param": "q",
+            "evidence": "SQL syntax error near...",
+            "riskcode": "3",
+            "confidence": "2",
+        }
+    ]
+    dast_norm = normalize_zap_alerts(alerts, website_id=1, scan_job_id=2)
+    assert len(dast_norm) == 1
+    assert dast_norm[0]["category"] == "sql_injection"
+    assert dast_norm[0]["verification_status"] == "unverified"
+
+    db = SessionLocal()
+    try:
+        sast_raw = normalize_semgrep_output(
+            {
+                "results": [
+                    {
+                        "check_id": "js.sqli",
+                        "path": "src/routes/products/search.js",
+                        "start": {"line": 12},
+                        "extra": {
+                            "message": "Potential SQL Injection",
+                            "severity": "ERROR",
+                            "lines": "db.query('SELECT * FROM items WHERE q=' + req.query.q)",
+                            "metadata": {"cwe": ["CWE-89"]},
+                        },
+                    }
+                ]
+            },
+            repository_id=1,
+            scan_job_id=1,
+        )[0]
+        f_sast, status1 = upsert_finding(db, sast_raw)
+        assert status1 == "created"
+
+        # Lifecycle test: fixed -> reopened
+        f_sast.lifecycle_status = "fixed"
+        db.commit()
+        f_sast, status2 = upsert_finding(db, sast_raw)
+        assert status2 == "reopened"
+        assert f_sast.lifecycle_status == "reopened"
+
+        f_dast, _ = upsert_finding(db, dast_norm[0])
+        db.commit()
+
+        score, signals, _ = compute_correlation(f_sast, f_dast)
+        assert score >= 0.75
+        assert "matching_category" in signals
+        assert "matching_cwe" in signals
+        assert "path_endpoint_overlap" in signals
+    finally:
+        db.close()
+
+
+def test_correlation_ml_shap_dashboard_and_pdf_report():
+    login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    r_corr = client.post("/api/v1/correlations/run", headers=headers)
+    assert r_corr.status_code == 200
+    assert r_corr.json()["created"] >= 1
+
+    # Confirm correlated pair is NOT auto-confirmed
+    pairs = client.get("/api/v1/correlations", headers=headers).json()
+    assert all(p["verification_status"] == "unverified" for p in pairs)
+
+    # Run ML baseline scoring
+    r_ml = client.post("/api/v1/ml/predict-all", headers=headers)
+    assert r_ml.status_code == 200
+    assert r_ml.json()["scored"] >= 2
+
+    # Check SHAP endpoint returns clear disclaimer
+    findings = client.get("/api/v1/findings", headers=headers).json()
+    fid = findings[0]["id"]
+    r_exp = client.get(f"/api/v1/ml/explain/{fid}", headers=headers)
+    assert r_exp.status_code == 200
+    assert "NOT proof" in r_exp.json()["disclaimer"]
+
+    # Dashboard overview
+    r_dash = client.get("/api/v1/dashboard/overview", headers=headers)
+    assert r_dash.status_code == 200
+    assert r_dash.json()["summary"]["total_findings"] >= 2
+
+    # PDF Report generation & download
+    r_rep = client.post(
+        "/api/v1/reports/generate",
+        headers=headers,
+        json={"title": "Pytest Verification Report"},
+    )
+    assert r_rep.status_code == 200
+    rep_id = r_rep.json()["id"]
+    r_dl = client.get(f"/api/v1/reports/{rep_id}/download", headers=headers)
+    assert r_dl.status_code == 200
+    assert r_dl.headers["content-type"] == "application/pdf"
+    assert r_dl.content.startswith(b"%PDF")
+
+
+def test_shap_pipeline_unwrap_smoke_test(tmp_path):
+    """Verify sklearn Pipeline -> shap.TreeExplainer unwrapping works with installed versions."""
+    import joblib
+    import numpy as np
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from app.services.shap_service import explain_finding
+
+    rng = np.random.default_rng(42)
+    X_tmp = rng.random((30, 10))
+    y_tmp = np.array(["likely_valid", "needs_manual_review", "likely_false_positive"] * 10)
+    pipe = Pipeline([("imputer", SimpleImputer(strategy="median")), ("clf", RandomForestClassifier(n_estimators=10, random_state=42))])
+    pipe.fit(X_tmp, y_tmp)
+
+    model_file = tmp_path / "tmp_rf.joblib"
+    joblib.dump(pipe, model_file)
+
+    prev_path = os.environ.get("ML_MODEL_PATH")
+    os.environ["ML_MODEL_PATH"] = str(model_file)
+    get_settings.cache_clear()
+    try:
+        db = SessionLocal()
+        try:
+            f = db.query(Finding).first()
+            assert f is not None
+            exp = explain_finding(f)
+            assert exp["mode"] == "shap_tree_explainer"
+            assert len(exp["contributions"]) == 10
+            assert "NOT proof" in exp["disclaimer"]
+        finally:
+            db.close()
+    finally:
+        if prev_path is None:
+            os.environ.pop("ML_MODEL_PATH", None)
+        else:
+            os.environ["ML_MODEL_PATH"] = prev_path
+        get_settings.cache_clear()

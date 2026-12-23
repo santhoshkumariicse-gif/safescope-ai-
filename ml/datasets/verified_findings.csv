@@ -1,0 +1,1 @@
+finding_id,app_name,source,category,severity_score,is_dast,is_sast,has_evidence,has_cwe,has_parameter,scanner_conf_score,seen_count,is_high_risk_category,evidence_length_norm,label,verifier_notes
