@@ -32,3 +32,7 @@ This file records what was verified after each phase and every real issue encoun
 ## Phase 13–15 – Evaluation, Deployment & IEEE Paper Docs
 - Created honest, unfabricated evaluation template (`docs/EVALUATION_PLAN.md`), reproducible script (`ml/evaluate_experiments.py`), deployment guide + `docker-compose.yml` + Dockerfiles, IEEE draft (`docs/IEEE_PAPER_DRAFT.md`), and viva/demo guide (`docs/PRESENTATION_AND_VIVA.md`).
 - Empty ML CSV schema created at `ml/datasets/verified_findings.csv` — ready to be populated with real verified findings from authorized Juice Shop / WebGoat scans.
+
+## Remaining Work Progress (Tasks 1–15)
+- **Task 1 – GitHub Auth & Push (COMPLETED):** Verified `refs/heads/main` at `10d8eeb` on `https://github.com/santhoshkumariicse-gif/safescope-ai-` via `git ls-remote origin`. Also fixed MinGit's missing `less` pager error with `git config --global core.pager ""`.
+- **Task 2 – Docker Desktop & WSL 2 (NEXT):** CPU virtualization (`VirtualizationFirmwareEnabled: True`, Intel i5-1334U) is confirmed enabled. Next step requires Administrator PowerShell to install WSL 2 (`wsl --install --no-distribution`) and Docker Desktop (`winget install --id Docker.DockerDesktop --exact`), followed by a reboot.
