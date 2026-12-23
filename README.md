@@ -60,3 +60,9 @@ docker compose --profile security up -d
 cd "d:\clg project\backend"
 .\.venv\Scripts\pytest -v
 ```
+
+## Verified Live Stack & Measured Results
+- **All 8 Docker services verified live:** PostgreSQL 16, Redis 7, FastAPI + Semgrep `1.190.0`, Celery worker, React/Nginx (`http://127.0.0.1:5173`), OWASP ZAP `2.17.1`, OWASP Juice Shop (`127.0.0.1:3000`), and OWASP WebGoat (`127.0.0.1:8081`).
+- **Real dataset:** `217` independently verified findings (`20` Semgrep SAST + `197` unique passive ZAP DAST) stored in [ml/datasets/verified_findings.csv](ml/datasets/verified_findings.csv).
+- **Measured E1–E5 table & chart:** See [docs/EVALUATION_PLAN.md](docs/EVALUATION_PLAN.md), [ml/artifacts/evaluation/evaluation_summary.md](ml/artifacts/evaluation/evaluation_summary.md), and [ml/artifacts/evaluation/e1_e5_prf1.png](ml/artifacts/evaluation/e1_e5_prf1.png).
+- **Full engineering & bug-fix log:** [docs/PHASE_NOTES.md](docs/PHASE_NOTES.md).
