@@ -1,0 +1,102 @@
+import re
+from typing import Any, Dict, List, Tuple
+from sqlalchemy.orm import Session
+from app.models.models import CorrelatedFinding, Finding
+from app.utils.normalizers import extract_endpoint_path
+
+TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
+
+
+def _tokenize(text: str | None) -> set[str]:
+    if not text:
+        return set()
+    return {t for t in TOKEN_RE.findall(text.lower()) if t not in {"src", "app", "api", "rest", "routes", "index", "com", "http", "https"}}
+
+
+def compute_correlation(sast: Finding, dast: Finding) -> Tuple[float, List[str], str]:
+    """
+    Explainable rule-based baseline comparing a Semgrep SAST finding
+    with an OWASP ZAP DAST finding.
+
+    IMPORTANT: Never automatically marks a vulnerability as confirmed.
+    """
+    score = 0.0
+    signals: List[str] = []
+    notes: List[str] = []
+
+    # 1. Vulnerability category match
+    if sast.category == dast.category and sast.category != "other":
+        score += 0.45
+        signals.append("matching_category")
+        notes.append(f"Both scanners report category '{sast.category}'.")
+
+    # 2. CWE match
+    if sast.cwe_id and dast.cwe_id and sast.cwe_id.upper() == dast.cwe_id.upper():
+        score += 0.20
+        signals.append("matching_cwe")
+        notes.append(f"Shared CWE identifier ({sast.cwe_id}).")
+
+    # 3. File path / endpoint semantic token overlap
+    file_tokens = _tokenize(sast.file_path) | _tokenize(sast.evidence)
+    endpoint_tokens = _tokenize(extract_endpoint_path(dast.endpoint))
+    overlap = sorted(file_tokens & endpoint_tokens)
+    if overlap:
+        bonus = min(0.25, 0.10 + 0.05 * len(overlap))
+        score += bonus
+        signals.append("path_endpoint_overlap")
+        notes.append(f"Shared route/file tokens: {', '.join(overlap[:5])}.")
+
+    # 4. Parameter mention in static evidence
+    if dast.parameter and len(dast.parameter) >= 2:
+        static_blob = f"{sast.evidence or ''} {sast.description or ''}".lower()
+        if dast.parameter.lower() in static_blob:
+            score += 0.10
+            signals.append("parameter_match")
+            notes.append(f"Runtime parameter '{dast.parameter}' appears in static evidence.")
+
+    score = round(min(1.0, score), 3)
+    rationale = " ".join(notes) if notes else "Insufficient matching evidence signals."
+    return score, signals, rationale
+
+
+def run_correlation(db: Session, min_score: float = 0.45) -> Dict[str, Any]:
+    sast_findings = db.query(Finding).filter(Finding.source == "semgrep").all()
+    dast_findings = db.query(Finding).filter(Finding.source == "owasp_zap").all()
+
+    created = 0
+    evaluated = 0
+    for s in sast_findings:
+        for d in dast_findings:
+            evaluated += 1
+            score, signals, rationale = compute_correlation(s, d)
+            if score < min_score:
+                continue
+            existing = (
+                db.query(CorrelatedFinding)
+                .filter(
+                    CorrelatedFinding.sast_finding_id == s.id,
+                    CorrelatedFinding.dast_finding_id == d.id,
+                )
+                .first()
+            )
+            if existing:
+                existing.correlation_score = score
+                existing.matched_signals = signals
+                existing.rationale = rationale
+            else:
+                db.add(
+                    CorrelatedFinding(
+                        sast_finding_id=s.id,
+                        dast_finding_id=d.id,
+                        category=s.category if s.category != "other" else d.category,
+                        correlation_score=score,
+                        matched_signals=signals,
+                        rationale=rationale,
+                        # Never auto-confirm solely due to scanner agreement
+                        verification_status="unverified",
+                    )
+                )
+                created += 1
+
+    db.commit()
+    return {"evaluated_pairs": evaluated, "created": created, "min_score": min_score}
