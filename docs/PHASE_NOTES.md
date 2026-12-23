@@ -35,4 +35,5 @@ This file records what was verified after each phase and every real issue encoun
 
 ## Remaining Work Progress (Tasks 1–15)
 - **Task 1 – GitHub Auth & Push (COMPLETED):** Verified `refs/heads/main` at `10d8eeb` on `https://github.com/santhoshkumariicse-gif/safescope-ai-` via `git ls-remote origin`. Also fixed MinGit's missing `less` pager error with `git config --global core.pager ""`.
-- **Task 2 – Docker Desktop & WSL 2 (NEXT):** CPU virtualization (`VirtualizationFirmwareEnabled: True`, Intel i5-1334U) is confirmed enabled. Next step requires Administrator PowerShell to install WSL 2 (`wsl --install --no-distribution`) and Docker Desktop (`winget install --id Docker.DockerDesktop --exact`), followed by a reboot.
+- **Task 2 – Step 2 WSL 2 & Ubuntu (COMPLETED):** Encountered Microsoft Store download error `0x80d03805` with default `wsl --install`; resolved using `--web-download` / `Microsoft.WSL 3.0.5`. Verified `WSL version: 3.0.5.0`, `Kernel: 6.18.58.1-1`, `Default Distribution: Ubuntu`, `Default Version: 2`, `* Ubuntu Running 2`.
+- **Task 2 – Step 3 Docker Desktop (NEXT):** Install `Docker.DockerDesktop` (`4.103.0`), enable WSL 2 backend & Ubuntu integration, configure balanced RAM for a 15.7 GB host, and verify with `docker info` + `docker run hello-world`.
