@@ -1,0 +1,101 @@
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Eye, Lock, Mail, Shield } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { extractErrorMessage } from '../api/client';
+import { ErrorBanner } from '../components/UI';
+
+export default function Login() {
+  const { login, enterDemoMode } = useAuth();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await login(email, password);
+      navigate('/');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Login failed. Verify backend is running on port 8000.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDemo = () => {
+    enterDemoMode();
+    navigate('/');
+  };
+
+  return (
+    <div className="min-h-screen bg-cyber-bg flex items-center justify-center p-4">
+      <div className="w-full max-w-md cyber-card p-8">
+        <div className="flex flex-col items-center text-center mb-8">
+          <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center mb-4">
+            <Shield className="w-6 h-6 text-cyan-400" />
+          </div>
+          <h1 className="text-2xl font-bold text-white">SafeScope AI</h1>
+          <p className="text-sm text-slate-400 mt-1">
+            Sign in to monitor authorized code & web applications
+          </p>
+        </div>
+
+        <ErrorBanner message={error} onDismiss={() => setError('')} />
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Email Address</label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="analyst@example.com"
+                className="cyber-input pl-10"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="cyber-input pl-10"
+              />
+            </div>
+          </div>
+
+          <button type="submit" disabled={submitting} className="w-full cyber-btn-primary py-2.5">
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+
+        <div className="mt-5 pt-5 border-t border-cyber-border space-y-3">
+          <button onClick={handleDemo} className="w-full cyber-btn-secondary py-2.5">
+            <Eye className="w-4 h-4 text-amber-300" />
+            Explore UI Preview (Labelled Sample Data)
+          </button>
+          <p className="text-center text-xs text-slate-400">
+            New to SafeScope AI?{' '}
+            <Link to="/register" className="text-cyan-400 hover:text-cyan-300 font-medium">
+              Create an account
+            </Link>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
