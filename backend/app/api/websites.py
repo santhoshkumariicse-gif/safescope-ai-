@@ -11,12 +11,34 @@ from app.utils.url_validator import validate_target_url
 router = APIRouter(prefix="/websites", tags=["Websites"])
 
 
+def _serialize_website(site: Website, current_user: User) -> WebsiteOut:
+    # Hide verification token from viewers and after verification completes
+    show_token = current_user.role in {"admin", "analyst"} and not site.ownership_verified
+    return WebsiteOut(
+        id=site.id,
+        name=site.name,
+        url=site.url,
+        environment=site.environment,
+        verification_token=site.verification_token if show_token else None,
+        ownership_verified=site.ownership_verified,
+        active_scan_approved=site.active_scan_approved,
+        last_scan_status=site.last_scan_status,
+        created_at=site.created_at,
+    )
+
+
 @router.get("", response_model=list[WebsiteOut])
 def list_websites(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    return db.query(Website).order_by(Website.created_at.desc()).all()
+    sites = (
+        db.query(Website)
+        .filter(Website.organization_id == current_user.organization_id)
+        .order_by(Website.created_at.desc())
+        .all()
+    )
+    return [_serialize_website(s, current_user) for s in sites]
 
 
 @router.post("", response_model=WebsiteOut, status_code=status.HTTP_201_CREATED)
@@ -40,6 +62,7 @@ def create_website(
         )
 
     site = Website(
+        organization_id=current_user.organization_id,
         name=payload.name.strip(),
         url=payload.url.strip(),
         environment=payload.environment,
@@ -50,10 +73,18 @@ def create_website(
     )
     db.add(site)
     db.flush()
-    db.add(AuditLog(user_id=current_user.id, action="create", resource=f"website:{site.id}", details=site.url))
+    db.add(
+        AuditLog(
+            organization_id=current_user.organization_id,
+            user_id=current_user.id,
+            action="create",
+            resource=f"website:{site.id}",
+            details=site.url,
+        )
+    )
     db.commit()
     db.refresh(site)
-    return site
+    return _serialize_website(site, current_user)
 
 
 @router.post("/{website_id}/verify", response_model=WebsiteOut)
@@ -63,16 +94,28 @@ def verify_website(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
-    site = db.get(Website, website_id)
+    site = (
+        db.query(Website)
+        .filter(Website.id == website_id, Website.organization_id == current_user.organization_id)
+        .first()
+    )
     if not site:
         raise HTTPException(status_code=404, detail="Website not found.")
     if not secrets.compare_digest(site.verification_token, payload.verification_token.strip()):
         raise HTTPException(status_code=400, detail="Verification token does not match.")
     site.ownership_verified = True
-    db.add(AuditLog(user_id=current_user.id, action="verify", resource=f"website:{site.id}", details="Token verified"))
+    db.add(
+        AuditLog(
+            organization_id=current_user.organization_id,
+            user_id=current_user.id,
+            action="verify",
+            resource=f"website:{site.id}",
+            details="Token verified",
+        )
+    )
     db.commit()
     db.refresh(site)
-    return site
+    return _serialize_website(site, current_user)
 
 
 @router.delete("/{website_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -81,9 +124,21 @@ def delete_website(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
-    site = db.get(Website, website_id)
+    site = (
+        db.query(Website)
+        .filter(Website.id == website_id, Website.organization_id == current_user.organization_id)
+        .first()
+    )
     if not site:
         raise HTTPException(status_code=404, detail="Website not found.")
     db.delete(site)
-    db.add(AuditLog(user_id=current_user.id, action="delete", resource=f"website:{website_id}", details=site.url))
+    db.add(
+        AuditLog(
+            organization_id=current_user.organization_id,
+            user_id=current_user.id,
+            action="delete",
+            resource=f"website:{website_id}",
+            details=site.url,
+        )
+    )
     db.commit()

@@ -95,7 +95,14 @@ export function AuthProvider({ children }) {
     setUser(demoUser);
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      if (token && !demoMode) {
+        await api.post('/auth/logout');
+      }
+    } catch {
+      // Clear local session even if server is unreachable or token already expired
+    }
     localStorage.removeItem('safescope_token');
     localStorage.removeItem('safescope_user');
     localStorage.removeItem('safescope_demo');

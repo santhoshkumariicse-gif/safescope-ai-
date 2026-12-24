@@ -8,6 +8,9 @@ import { EmptyState, ErrorBanner, Modal, SeverityBadge, StatusBadge } from '../c
 export default function Findings() {
   const { demoMode } = useAuth();
   const [findings, setFindings] = useState(demoMode ? SAMPLE_DASHBOARD.recent_findings : []);
+  const [totalCount, setTotalCount] = useState(demoMode ? SAMPLE_DASHBOARD.recent_findings.length : 0);
+  const [offset, setOffset] = useState(0);
+  const pageSize = 25;
   const [filterSeverity, setFilterSeverity] = useState('');
   const [filterSource, setFilterSource] = useState('');
   const [search, setSearch] = useState('');
@@ -16,19 +19,22 @@ export default function Findings() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const load = async () => {
+  const load = async (nextOffset = offset) => {
     if (demoMode) {
       setFindings(SAMPLE_DASHBOARD.recent_findings);
+      setTotalCount(SAMPLE_DASHBOARD.recent_findings.length);
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const params = {};
+      const params = { limit: pageSize, offset: nextOffset };
       if (filterSeverity) params.severity = filterSeverity;
       if (filterSource) params.source = filterSource;
-      const res = await api.get('/findings', { params });
-      setFindings(res.data);
+      if (search.trim()) params.search = search.trim();
+      const res = await api.get('/findings/paginated', { params });
+      setFindings(res.data.items);
+      setTotalCount(res.data.total);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -37,9 +43,10 @@ export default function Findings() {
   };
 
   useEffect(() => {
-    load();
+    setOffset(0);
+    load(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode, filterSeverity, filterSource]);
+  }, [demoMode, filterSeverity, filterSource, search]);
 
   const openDetails = async (item) => {
     setSelected(item);
@@ -65,16 +72,18 @@ export default function Findings() {
     }
   };
 
-  const filtered = findings.filter((f) => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      (f.title || '').toLowerCase().includes(q) ||
-      (f.category || '').toLowerCase().includes(q) ||
-      (f.file_path || '').toLowerCase().includes(q) ||
-      (f.endpoint || '').toLowerCase().includes(q)
-    );
-  });
+  const filtered = demoMode
+    ? findings.filter((f) => {
+        if (!search) return true;
+        const q = search.toLowerCase();
+        return (
+          (f.title || '').toLowerCase().includes(q) ||
+          (f.category || '').toLowerCase().includes(q) ||
+          (f.file_path || '').toLowerCase().includes(q) ||
+          (f.endpoint || '').toLowerCase().includes(q)
+        );
+      })
+    : findings;
 
   return (
     <div className="space-y-6">
@@ -193,6 +202,37 @@ export default function Findings() {
               </tbody>
             </table>
           </div>
+          {!demoMode && totalCount > pageSize && (
+            <div className="flex items-center justify-between px-4 py-3 border-t border-cyber-border text-xs text-slate-400">
+              <span>
+                Showing {offset + 1}–{Math.min(offset + pageSize, totalCount)} of {totalCount} findings
+              </span>
+              <div className="flex gap-2">
+                <button
+                  disabled={offset === 0 || loading}
+                  onClick={() => {
+                    const next = Math.max(0, offset - pageSize);
+                    setOffset(next);
+                    load(next);
+                  }}
+                  className="cyber-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  Previous
+                </button>
+                <button
+                  disabled={offset + pageSize >= totalCount || loading}
+                  onClick={() => {
+                    const next = offset + pageSize;
+                    setOffset(next);
+                    load(next);
+                  }}
+                  className="cyber-btn-secondary py-1 px-2.5 text-xs"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

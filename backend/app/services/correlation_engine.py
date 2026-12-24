@@ -78,10 +78,16 @@ def infer_app_key(finding: Finding) -> str | None:
 def run_correlation(
     db: Session,
     min_score: float = 0.45,
-    same_app_only: bool = False,
+    same_app_only: bool = True,
+    organization_id: int | None = None,
 ) -> Dict[str, Any]:
-    sast_findings = db.query(Finding).filter(Finding.source == "semgrep").all()
-    dast_findings = db.query(Finding).filter(Finding.source == "owasp_zap").all()
+    sast_q = db.query(Finding).filter(Finding.source == "semgrep")
+    dast_q = db.query(Finding).filter(Finding.source == "owasp_zap")
+    if organization_id is not None:
+        sast_q = sast_q.filter(Finding.organization_id == organization_id)
+        dast_q = dast_q.filter(Finding.organization_id == organization_id)
+    sast_findings = sast_q.all()
+    dast_findings = dast_q.all()
 
     created = 0
     evaluated = 0
@@ -112,6 +118,7 @@ def run_correlation(
             else:
                 db.add(
                     CorrelatedFinding(
+                        organization_id=organization_id or s.organization_id or d.organization_id,
                         sast_finding_id=s.id,
                         dast_finding_id=d.id,
                         category=s.category if s.category != "other" else d.category,
@@ -119,7 +126,7 @@ def run_correlation(
                         matched_signals=signals,
                         rationale=rationale,
                         # Never auto-confirm solely due to scanner agreement
-                        verification_status="unverified",
+                        verification_status="candidate_match",
                     )
                 )
                 created += 1

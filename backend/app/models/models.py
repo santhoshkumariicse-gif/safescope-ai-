@@ -18,14 +18,25 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(160), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(30), default="analyst", nullable=False)  # admin | analyst | viewer
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -34,6 +45,7 @@ class Repository(Base):
     __tablename__ = "repositories"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     github_url: Mapped[str] = mapped_column(String(500), nullable=False)
     local_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -49,6 +61,7 @@ class Website(Base):
     __tablename__ = "websites"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     url: Mapped[str] = mapped_column(String(500), nullable=False)
     environment: Mapped[str] = mapped_column(String(40), default="staging", nullable=False)
@@ -64,6 +77,7 @@ class GitHubEvent(Base):
     __tablename__ = "github_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     delivery_id: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     repository_full_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -81,11 +95,17 @@ class ScanJob(Base):
     __tablename__ = "scan_jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     scan_type: Mapped[str] = mapped_column(String(40), nullable=False)  # sast | dast_passive | dast_active | correlation
-    status: Mapped[str] = mapped_column(String(30), default="queued", nullable=False)  # queued | running | completed | failed
+    status: Mapped[str] = mapped_column(String(30), default="queued", nullable=False)  # queued | running | completed | failed | cancelled
     trigger_source: Mapped[str] = mapped_column(String(50), default="manual", nullable=False)
     dedup_key: Mapped[str | None] = mapped_column(String(200), index=True, nullable=True)
     celery_task_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    branch: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    commit_sha: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    github_event_id: Mapped[int | None] = mapped_column(ForeignKey("github_events.id", ondelete="SET NULL"), nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     repository_id: Mapped[int | None] = mapped_column(ForeignKey("repositories.id", ondelete="SET NULL"), nullable=True)
     website_id: Mapped[int | None] = mapped_column(ForeignKey("websites.id", ondelete="SET NULL"), nullable=True)
     target_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -101,10 +121,12 @@ class Finding(Base):
     __tablename__ = "findings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     fingerprint: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     scan_job_id: Mapped[int | None] = mapped_column(ForeignKey("scan_jobs.id", ondelete="SET NULL"), nullable=True)
     repository_id: Mapped[int | None] = mapped_column(ForeignKey("repositories.id", ondelete="SET NULL"), nullable=True)
     website_id: Mapped[int | None] = mapped_column(ForeignKey("websites.id", ondelete="SET NULL"), nullable=True)
+    commit_sha: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
 
     source: Mapped[str] = mapped_column(String(40), nullable=False)  # semgrep | owasp_zap
     rule_id: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -165,6 +187,7 @@ class CorrelatedFinding(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     sast_finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), nullable=False)
     dast_finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), nullable=False)
     category: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -180,6 +203,7 @@ class Report(Base):
     __tablename__ = "reports"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
     file_path: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -192,6 +216,7 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), index=True, nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     resource: Mapped[str] = mapped_column(String(120), nullable=False)

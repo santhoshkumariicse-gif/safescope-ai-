@@ -57,6 +57,16 @@ export default function AIAnalysis() {
     }
   };
 
+  const reviewPair = async (id, verification_status) => {
+    setError('');
+    try {
+      await api.patch(`/correlations/${id}`, { verification_status });
+      load();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -158,9 +168,33 @@ export default function AIAnalysis() {
                   </div>
                 </div>
                 <p className="text-xs text-slate-300">{c.rationale}</p>
-                <p className="text-[11px] text-slate-500 font-mono">
-                  SAST Finding #{c.sast_finding_id} ↔ DAST Finding #{c.dast_finding_id}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    SAST Finding #{c.sast_finding_id} ↔ DAST Finding #{c.dast_finding_id}
+                  </p>
+                  {!demoMode && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        onClick={() => reviewPair(c.id, 'manually_verified')}
+                        className="px-2 py-1 rounded text-[11px] border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+                      >
+                        Verify
+                      </button>
+                      <button
+                        onClick={() => reviewPair(c.id, 'rejected')}
+                        className="px-2 py-1 rounded text-[11px] border border-rose-500/40 text-rose-300 hover:bg-rose-500/10"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => reviewPair(c.id, 'insufficient_evidence')}
+                        className="px-2 py-1 rounded text-[11px] border border-slate-600 text-slate-300 hover:bg-slate-700/40"
+                      >
+                        Insufficient Evidence
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             ))}
           </div>

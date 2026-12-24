@@ -18,38 +18,66 @@ report_router = APIRouter(prefix="/reports", tags=["Reports"])
 @dash_router.get("/overview")
 def dashboard_overview(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    # Use SQL GROUP BY aggregates instead of loading all Finding rows & JSON blobs into RAM
+    org_id = current_user.organization_id
+    # Use SQL GROUP BY aggregates scoped strictly to the caller's organization
     sev_counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Info": 0}
-    for sev, cnt in db.query(Finding.severity, func.count(Finding.id)).group_by(Finding.severity).all():
+    for sev, cnt in (
+        db.query(Finding.severity, func.count(Finding.id))
+        .filter(Finding.organization_id == org_id)
+        .group_by(Finding.severity)
+        .all()
+    ):
         key = (sev or "info").capitalize()
         sev_counts[key] = sev_counts.get(key, 0) + cnt
 
     ml_counts: dict[str, int] = {}
-    for pred, cnt in db.query(Finding.ml_prediction, func.count(Finding.id)).group_by(Finding.ml_prediction).all():
+    for pred, cnt in (
+        db.query(Finding.ml_prediction, func.count(Finding.id))
+        .filter(Finding.organization_id == org_id)
+        .group_by(Finding.ml_prediction)
+        .all()
+    ):
         ml_key = pred or "not_scored"
         ml_counts[ml_key] = ml_counts.get(ml_key, 0) + cnt
 
     lifecycle_counts: dict[str, int] = {}
-    for lc, cnt in db.query(Finding.lifecycle_status, func.count(Finding.id)).group_by(Finding.lifecycle_status).all():
+    for lc, cnt in (
+        db.query(Finding.lifecycle_status, func.count(Finding.id))
+        .filter(Finding.organization_id == org_id)
+        .group_by(Finding.lifecycle_status)
+        .all()
+    ):
         lc_key = lc or "open"
         lifecycle_counts[lc_key] = lifecycle_counts.get(lc_key, 0) + cnt
 
     total_findings = sum(sev_counts.values())
-    recent_findings = db.query(Finding).order_by(Finding.created_at.desc()).limit(6).all()
-    recent_scans = db.query(ScanJob).order_by(ScanJob.created_at.desc()).limit(6).all()
+    recent_findings = (
+        db.query(Finding)
+        .filter(Finding.organization_id == org_id)
+        .order_by(Finding.created_at.desc())
+        .limit(6)
+        .all()
+    )
+    recent_scans = (
+        db.query(ScanJob)
+        .filter(ScanJob.organization_id == org_id)
+        .order_by(ScanJob.created_at.desc())
+        .limit(6)
+        .all()
+    )
 
     return {
         "summary": {
-            "repositories_count": db.query(Repository).count(),
-            "websites_count": db.query(Website).count(),
+            "repositories_count": db.query(Repository).filter(Repository.organization_id == org_id).count(),
+            "websites_count": db.query(Website).filter(Website.organization_id == org_id).count(),
             "total_findings": total_findings,
             "critical_high_count": sev_counts["Critical"] + sev_counts["High"],
-            "correlated_count": db.query(CorrelatedFinding).count(),
-            "scans_completed": db.query(ScanJob).filter(ScanJob.status == "completed").count(),
-            "verified_count": db.query(Finding).filter(Finding.verification_status == "confirmed").count(),
-            "needs_review_count": db.query(Finding).filter(Finding.verification_status.in_(["unverified", "needs_review"])).count(),
+            "correlated_count": db.query(CorrelatedFinding).filter(CorrelatedFinding.organization_id == org_id).count(),
+            "scans_completed": db.query(ScanJob).filter(ScanJob.organization_id == org_id, ScanJob.status == "completed").count(),
+            "verified_count": db.query(Finding).filter(Finding.organization_id == org_id, Finding.verification_status == "confirmed").count(),
+            "needs_review_count": db.query(Finding).filter(Finding.organization_id == org_id, Finding.verification_status.in_(["unverified", "needs_review"])).count(),
         },
         "severity_distribution": [{"name": k, "value": v} for k, v in sev_counts.items()],
         "ml_distribution": [{"name": k, "value": v} for k, v in ml_counts.items()],
@@ -87,9 +115,14 @@ def dashboard_overview(
 @report_router.get("", response_model=list[ReportOut])
 def list_reports(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    return db.query(Report).order_by(Report.created_at.desc()).all()
+    return (
+        db.query(Report)
+        .filter(Report.organization_id == current_user.organization_id)
+        .order_by(Report.created_at.desc())
+        .all()
+    )
 
 
 @report_router.post("/generate", response_model=ReportOut)
@@ -98,16 +131,25 @@ def create_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
-    return generate_pdf_report(db, title=payload.title.strip(), user_id=current_user.id)
+    return generate_pdf_report(
+        db,
+        title=payload.title.strip(),
+        user_id=current_user.id,
+        organization_id=current_user.organization_id,
+    )
 
 
 @report_router.get("/{report_id}/download")
 def download_report(
     report_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    report = db.get(Report, report_id)
+    report = (
+        db.query(Report)
+        .filter(Report.id == report_id, Report.organization_id == current_user.organization_id)
+        .first()
+    )
     if not report:
         raise HTTPException(status_code=404, detail="Report file not found.")
     reports_dir = Path(get_settings().REPORTS_DIR).resolve()

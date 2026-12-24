@@ -82,6 +82,14 @@ def load_model_bundle() -> tuple[Optional[Any], Dict[str, Any]]:
 
         model = joblib.load(model_path)
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        expected_n = getattr(model, "n_features_in_", None)
+        if expected_n is not None and int(expected_n) != len(FEATURE_NAMES):
+            logger.error(
+                "ML model feature count mismatch: model expects %s, schema has %s. Falling back to rule baseline.",
+                expected_n,
+                len(FEATURE_NAMES),
+            )
+            return None, {}
         _MODEL_CACHE["key"] = cache_key
         _MODEL_CACHE["model"] = model
         _MODEL_CACHE["meta"] = meta

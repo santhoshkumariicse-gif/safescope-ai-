@@ -110,6 +110,68 @@ def normalize_semgrep_output(raw_json: Dict[str, Any], repository_id: int | None
     return findings
 
 
+import tempfile
+from urllib.parse import urlparse
+
+
+def clone_repo_temporarily(github_url: str, branch: str | None = None, commit_sha: str | None = None) -> Path:
+    """
+    Safely clone an authorized remote Git repository into a temporary directory
+    inside SEMGREP_ALLOWED_BASE_DIR without exposing application secrets.
+    Caller must delete the returned directory after scanning.
+    """
+    settings = get_settings()
+    parsed = urlparse(github_url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Only http/https repository URLs may be cloned.")
+    if parsed.username or parsed.password:
+        raise ValueError("Embedded credentials in clone URLs are forbidden.")
+    git_bin = shutil.which("git")
+    if not git_bin:
+        raise RuntimeError("Git binary is not installed in this runtime environment.")
+
+    base_dir = Path(settings.SEMGREP_ALLOWED_BASE_DIR).resolve()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = Path(tempfile.mkdtemp(prefix="gh_clone_", dir=str(base_dir)))
+    safe_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in {"PATH", "HOME", "USER", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT"}
+    }
+    safe_env["GIT_TERMINAL_PROMPT"] = "0"
+    clone_url = github_url.strip()
+    clone_cmd = [git_bin, "clone", "--depth", "1"]
+    if branch:
+        clone_cmd.extend(["--branch", branch])
+    clone_cmd.extend([clone_url, str(temp_dir)])
+    try:
+        res = subprocess.run(
+            clone_cmd,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+            env=safe_env,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"git clone failed (exit {res.returncode}): {res.stderr.strip()[:400]}")
+        if commit_sha and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_sha):
+            chk = subprocess.run(
+                [git_bin, "-C", str(temp_dir), "checkout", "--detach", commit_sha],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                env=safe_env,
+            )
+            if chk.returncode != 0:
+                logger.warning("Could not detach HEAD to %s; scanning default branch head.", commit_sha)
+        return temp_dir
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+
 def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: int | None) -> List[Dict[str, Any]]:
     """
     Execute Semgrep Community Edition in an isolated subprocess without shell=True.
@@ -144,14 +206,17 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
     }
     safe_env["SEMGREP_SEND_METRICS"] = "off"
 
-    result = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=settings.SEMGREP_TIMEOUT_SECONDS,
-        check=False,
-        env=safe_env,
-    )
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=settings.SEMGREP_TIMEOUT_SECONDS,
+            check=False,
+            env=safe_env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Semgrep scan timed out after {settings.SEMGREP_TIMEOUT_SECONDS}s.") from exc
     if result.returncode not in (0, 1):
         raise RuntimeError(f"Semgrep exited with code {result.returncode}: {result.stderr.strip()[:500]}")
 

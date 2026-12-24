@@ -264,6 +264,7 @@ def test_zap_normalizer_and_correlation_without_auto_confirm():
             repository_id=1,
             scan_job_id=1,
         )[0]
+        sast_raw["organization_id"] = 1
         f_sast, status1 = upsert_finding(db, sast_raw)
         assert status1 == "created"
 
@@ -274,6 +275,7 @@ def test_zap_normalizer_and_correlation_without_auto_confirm():
         assert status2 == "reopened"
         assert f_sast.lifecycle_status == "reopened"
 
+        dast_norm[0]["organization_id"] = 1
         f_dast, _ = upsert_finding(db, dast_norm[0])
         db.commit()
 
@@ -290,13 +292,20 @@ def test_correlation_ml_shap_dashboard_and_pdf_report():
     login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
 
-    r_corr = client.post("/api/v1/correlations/run", headers=headers)
+    # Default same_app_only=True conservatively skips distinct inferred app keys (repo:1 vs owasp_juice_shop)
+    r_corr_default = client.post("/api/v1/correlations/run", headers=headers)
+    assert r_corr_default.status_code == 200
+    assert r_corr_default.json()["same_app_only"] is True
+    assert r_corr_default.json()["skipped_cross_app"] >= 1
+
+    # Explicit unscoped run correlates the sample SAST/DAST fixtures into a candidate match
+    r_corr = client.post("/api/v1/correlations/run?same_app_only=false", headers=headers)
     assert r_corr.status_code == 200
     assert r_corr.json()["created"] >= 1
 
     # Confirm correlated pair is NOT auto-confirmed
     pairs = client.get("/api/v1/correlations", headers=headers).json()
-    assert all(p["verification_status"] == "unverified" for p in pairs)
+    assert all(p["verification_status"] in {"candidate_match", "unverified"} for p in pairs)
 
     # Run ML baseline scoring
     r_ml = client.post("/api/v1/ml/predict-all", headers=headers)
@@ -490,6 +499,7 @@ def test_regression_report_download_blocks_outside_reports_dir():
     db = SessionLocal()
     try:
         evil = Report(
+            organization_id=1,
             title="Traversal Test",
             file_name="evil.pdf",
             file_path="C:/Windows/System32/drivers/etc/hosts",
@@ -658,3 +668,181 @@ def test_ml_batch_prediction_parity_and_edge_cases(tmp_path):
         else:
             os.environ["ML_METADATA_PATH"] = prev_meta
         get_settings.cache_clear()
+
+
+def test_v1_multi_org_isolation_logout_audit_and_hardening():
+    """Verify real multi-organization isolation, token revocation, viewer redaction,
+    paginated findings, correlation review, scan cancel, stale recovery, and headers."""
+    from datetime import datetime, timedelta, timezone
+    from app.models.models import ScanJob
+    from app.services.event_manager import recover_stale_jobs
+
+    # 1. Health readiness + security headers
+    r_h = client.get("/api/v1/health")
+    assert r_h.status_code == 200
+    assert r_h.json()["database_ok"] is True
+    assert r_h.headers.get("x-content-type-options") == "nosniff"
+    assert r_h.headers.get("x-frame-options") == "DENY"
+
+    # 2. Register two independent organizations
+    org_a = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Org Alpha Admin",
+            "email": "alpha-admin@example.com",
+            "password": "StrongPassword123",
+            "organization_name": "Org Alpha",
+        },
+    )
+    assert org_a.status_code == 201, org_a.text
+    a_token = org_a.json()["access_token"]
+    a_headers = {"Authorization": f"Bearer {a_token}"}
+
+    org_b = client.post(
+        "/api/v1/auth/register",
+        json={
+            "full_name": "Org Beta Admin",
+            "email": "beta-admin@example.com",
+            "password": "StrongPassword123",
+            "organization_name": "Org Beta",
+        },
+    )
+    assert org_b.status_code == 201, org_b.text
+    b_token = org_b.json()["access_token"]
+    b_headers = {"Authorization": f"Bearer {b_token}"}
+    assert org_a.json()["user"]["organization_id"] != org_b.json()["user"]["organization_id"]
+
+    # 3. Org Alpha creates repo, website, report, and queued scan job
+    repo_a = client.post(
+        "/api/v1/repositories",
+        headers=a_headers,
+        json={"name": "alpha-repo", "github_url": "https://github.com/alpha-org/alpha-repo", "is_authorized": True},
+    )
+    assert repo_a.status_code == 201
+    repo_a_id = repo_a.json()["id"]
+
+    site_a = client.post(
+        "/api/v1/websites",
+        headers=a_headers,
+        json={"name": "alpha-site", "url": "https://alpha.example.com", "environment": "staging"},
+    )
+    assert site_a.status_code == 201
+    site_a_id = site_a.json()["id"]
+    site_a_tok = site_a.json()["verification_token"]
+    assert site_a_tok is not None
+
+    rep_a = client.post("/api/v1/reports/generate", headers=a_headers, json={"title": "Alpha Confidential"})
+    assert rep_a.status_code == 200
+    rep_a_id = rep_a.json()["id"]
+
+    # 4. Org Beta MUST NOT see or act on ANY Org Alpha resource
+    assert client.get("/api/v1/repositories", headers=b_headers).json() == []
+    assert client.delete(f"/api/v1/repositories/{repo_a_id}", headers=b_headers).status_code == 404
+    assert client.get("/api/v1/websites", headers=b_headers).json() == []
+    assert client.post(f"/api/v1/websites/{site_a_id}/verify", headers=b_headers, json={"verification_token": site_a_tok}).status_code == 404
+    assert client.delete(f"/api/v1/websites/{site_a_id}", headers=b_headers).status_code == 404
+    assert client.get("/api/v1/findings/paginated", headers=b_headers).json()["total"] == 0
+    assert client.get("/api/v1/reports", headers=b_headers).json() == []
+    assert client.get(f"/api/v1/reports/{rep_a_id}/download", headers=b_headers).status_code == 404
+    assert client.post(f"/api/v1/scans/sast/{repo_a_id}", headers=b_headers).status_code == 404
+    assert client.post(f"/api/v1/scans/dast/{site_a_id}", headers=b_headers, json={"mode": "passive"}).status_code == 404
+
+    # 5. Viewer in Org Alpha cannot see verification_token
+    viewer = client.post(
+        "/api/v1/users",
+        headers=a_headers,
+        json={"full_name": "Alpha Viewer", "email": "alpha-viewer@example.com", "password": "StrongPassword123", "role": "viewer"},
+    )
+    assert viewer.status_code == 201
+    v_login = client.post("/api/v1/auth/login", json={"email": "alpha-viewer@example.com", "password": "StrongPassword123"})
+    v_headers = {"Authorization": f"Bearer {v_login.json()['access_token']}"}
+    v_sites = client.get("/api/v1/websites", headers=v_headers).json()
+    assert len(v_sites) == 1 and v_sites[0]["verification_token"] is None
+
+    # 6. Audit logs endpoint scoped to org admin
+    logs_a = client.get("/api/v1/users/audit-logs", headers=a_headers)
+    assert logs_a.status_code == 200 and len(logs_a.json()) >= 2
+    assert client.get("/api/v1/users/audit-logs", headers=v_headers).status_code == 403
+
+    # 7. Scan cancel & stale recovery
+    db = SessionLocal()
+    try:
+        queued = ScanJob(
+            organization_id=org_a.json()["user"]["organization_id"],
+            scan_type="sast",
+            status="queued",
+            trigger_source="test",
+            repository_id=repo_a_id,
+            target_name="alpha-repo",
+        )
+        stale = ScanJob(
+            organization_id=org_a.json()["user"]["organization_id"],
+            scan_type="dast_passive",
+            status="running",
+            trigger_source="test",
+            website_id=site_a_id,
+            target_name="alpha-site",
+            started_at=datetime.now(timezone.utc) - timedelta(hours=2),
+        )
+        db.add_all([queued, stale])
+        db.commit()
+        db.refresh(queued)
+        db.refresh(stale)
+        queued_id, stale_id = queued.id, stale.id
+    finally:
+        db.close()
+
+    # Beta cannot cancel Alpha's scan
+    assert client.post(f"/api/v1/scans/{queued_id}/cancel", headers=b_headers).status_code == 404
+    r_cancel = client.post(f"/api/v1/scans/{queued_id}/cancel", headers=a_headers)
+    assert r_cancel.status_code == 200 and r_cancel.json()["status"] == "cancelled"
+
+    db = SessionLocal()
+    try:
+        recovered = recover_stale_jobs(db, max_age_minutes=30)
+        assert recovered >= 1
+        assert db.get(ScanJob, stale_id).status == "failed"
+    finally:
+        db.close()
+
+    # 8. ML status discloses non-production validation
+    ml_st = client.get("/api/v1/ml/status", headers=a_headers).json()
+    assert ml_st["production_validated"] is False
+    assert "NOT production-validated" in ml_st["evaluation_disclaimer"]
+
+    # 9. Correlation review endpoint (using default org admin)
+    def_login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    def_headers = {"Authorization": f"Bearer {def_login.json()['access_token']}"}
+    def_pairs = client.get("/api/v1/correlations", headers=def_headers).json()
+    assert len(def_pairs) >= 1
+    r_rev = client.patch(
+        f"/api/v1/correlations/{def_pairs[0]['id']}",
+        headers=def_headers,
+        json={"verification_status": "insufficient_evidence"},
+    )
+    assert r_rev.status_code == 200 and r_rev.json()["verification_status"] == "insufficient_evidence"
+    # Beta cannot review default org's pair
+    assert client.patch(
+        f"/api/v1/correlations/{def_pairs[0]['id']}",
+        headers=b_headers,
+        json={"verification_status": "rejected"},
+    ).status_code == 404
+
+    # 10. Server-side pagination + search
+    r_pag = client.get("/api/v1/findings/paginated?limit=1&offset=0", headers=def_headers)
+    assert r_pag.status_code == 200 and len(r_pag.json()["items"]) == 1 and r_pag.json()["total"] >= 2
+
+    # 11. Server-side logout immediately revokes token
+    r_lo = client.post("/api/v1/auth/logout", headers=b_headers)
+    assert r_lo.status_code == 200 and r_lo.json()["tokens_revoked"] is True
+    assert client.get("/api/v1/auth/me", headers=b_headers).status_code == 401
+
+    # 12. Change password rotates token and revokes old one
+    r_pw = client.post(
+        "/api/v1/auth/change-password",
+        headers=v_headers,
+        json={"current_password": "StrongPassword123", "new_password": "NewStrongPassword456"},
+    )
+    assert r_pw.status_code == 200
+    assert client.get("/api/v1/auth/me", headers=v_headers).status_code == 401
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {r_pw.json()['access_token']}"}).status_code == 200

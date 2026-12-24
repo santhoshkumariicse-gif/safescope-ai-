@@ -12,7 +12,12 @@ from app.core.config import get_settings
 from app.models.models import CorrelatedFinding, Finding, Report
 
 
-def generate_pdf_report(db: Session, title: str, user_id: int | None) -> Report:
+def generate_pdf_report(
+    db: Session,
+    title: str,
+    user_id: int | None,
+    organization_id: int | None = None,
+) -> Report:
     settings = get_settings()
     os.makedirs(settings.REPORTS_DIR, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -20,8 +25,13 @@ def generate_pdf_report(db: Session, title: str, user_id: int | None) -> Report:
     file_name = f"safescope_report_{timestamp}_{uuid.uuid4().hex[:6]}.pdf"
     file_path = str(Path(settings.REPORTS_DIR).resolve() / file_name)
 
-    findings = db.query(Finding).order_by(Finding.created_at.desc()).all()
-    correlations_count = db.query(CorrelatedFinding).count()
+    findings_q = db.query(Finding)
+    corr_q = db.query(CorrelatedFinding)
+    if organization_id is not None:
+        findings_q = findings_q.filter(Finding.organization_id == organization_id)
+        corr_q = corr_q.filter(CorrelatedFinding.organization_id == organization_id)
+    findings = findings_q.order_by(Finding.created_at.desc()).all()
+    correlations_count = corr_q.count()
 
     styles = getSampleStyleSheet()
     doc = SimpleDocTemplate(file_path, pagesize=letter)
@@ -80,6 +90,7 @@ def generate_pdf_report(db: Session, title: str, user_id: int | None) -> Report:
     doc.build(story)
 
     report = Report(
+        organization_id=organization_id,
         title=title,
         file_name=file_name,
         file_path=file_path,

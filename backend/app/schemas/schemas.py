@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    organization_id: Optional[int] = None
     full_name: str
     email: EmailStr
     role: str
@@ -13,10 +14,46 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
+class OrganizationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    slug: str
+    created_at: datetime
+
+
 class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    organization_name: Optional[str] = Field(default=None, max_length=160)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserCreateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    role: Literal["admin", "analyst", "viewer"] = "analyst"
+
+
+class UserStatusUpdateRequest(BaseModel):
+    is_active: bool
+
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    organization_id: Optional[int] = None
+    user_id: Optional[int] = None
+    action: str
+    resource: str
+    details: Optional[str] = None
+    created_at: datetime
 
 
 class LoginRequest(BaseModel):
@@ -72,7 +109,7 @@ class WebsiteOut(BaseModel):
     name: str
     url: str
     environment: str
-    verification_token: str
+    verification_token: Optional[str] = None
     ownership_verified: bool
     active_scan_approved: bool
     last_scan_status: Optional[str]
@@ -104,6 +141,10 @@ class ScanJobOut(BaseModel):
     status: str
     trigger_source: str
     target_name: Optional[str]
+    branch: Optional[str] = None
+    commit_sha: Optional[str] = None
+    retry_count: int = 0
+    cancel_requested: bool = False
     findings_count: int
     duration_seconds: Optional[float]
     error_message: Optional[str]
@@ -119,6 +160,7 @@ class FindingOut(BaseModel):
     fingerprint: str
     repository_id: Optional[int]
     website_id: Optional[int]
+    commit_sha: Optional[str] = None
     source: str
     rule_id: str
     category: str
@@ -162,6 +204,23 @@ class CorrelatedFindingOut(BaseModel):
     rationale: str
     verification_status: str
     created_at: datetime
+
+
+class CorrelationReviewRequest(BaseModel):
+    verification_status: Literal[
+        "candidate_match",
+        "manually_verified",
+        "rejected",
+        "insufficient_evidence",
+        "unverified",
+    ]
+
+
+class PaginatedFindingsOut(BaseModel):
+    items: List[FindingOut]
+    total: int
+    limit: int
+    offset: int
 
 
 class ReportCreateRequest(BaseModel):

@@ -19,6 +19,9 @@ celery_app.conf.update(
     accept_content=["json"],
     task_track_started=True,
     task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    task_soft_time_limit=300,
+    task_time_limit=360,
     worker_prefetch_multiplier=1,
     task_default_retry_delay=10,
 )

@@ -1,9 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_roles
+from app.core.security import hash_password
 from app.models.models import AuditLog, User
-from app.schemas.schemas import RoleUpdateRequest, UserOut
+from app.schemas.schemas import (
+    AuditLogOut,
+    RoleUpdateRequest,
+    UserCreateRequest,
+    UserOut,
+    UserStatusUpdateRequest,
+)
 
 router = APIRouter(prefix="/users", tags=["Users & RBAC"])
 
@@ -11,9 +19,55 @@ router = APIRouter(prefix="/users", tags=["Users & RBAC"])
 @router.get("", response_model=list[UserOut])
 def list_users(
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_roles("admin")),
 ):
-    return db.query(User).order_by(User.created_at.desc()).all()
+    return (
+        db.query(User)
+        .filter(User.organization_id == admin.organization_id)
+        .order_by(User.created_at.desc())
+        .all()
+    )
+
+
+@router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
+def create_org_user(
+    payload: UserCreateRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("admin")),
+):
+    clean_name = payload.full_name.strip()
+    if len(clean_name) < 2:
+        raise HTTPException(status_code=400, detail="Full name must contain at least 2 non-whitespace characters.")
+    clean_email = payload.email.lower().strip()
+    if db.query(User).filter(User.email == clean_email).first():
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    user = User(
+        organization_id=admin.organization_id,
+        full_name=clean_name,
+        email=clean_email,
+        password_hash=hash_password(payload.password),
+        role=payload.role,
+        token_version=1,
+        is_active=True,
+    )
+    db.add(user)
+    try:
+        db.flush()
+        db.add(
+            AuditLog(
+                organization_id=admin.organization_id,
+                user_id=admin.id,
+                action="create_user",
+                resource=f"user:{user.id}",
+                details=f"Created {clean_email} with role {payload.role}",
+            )
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    db.refresh(user)
+    return user
 
 
 @router.patch("/{user_id}/role", response_model=UserOut)
@@ -23,12 +77,24 @@ def update_user_role(
     db: Session = Depends(get_db),
     admin: User = Depends(require_roles("admin")),
 ):
-    target = db.get(User, user_id)
+    target = (
+        db.query(User)
+        .filter(User.id == user_id, User.organization_id == admin.organization_id)
+        .first()
+    )
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
     old_role = target.role
     if old_role == "admin" and payload.role != "admin":
-        active_admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+        active_admins = (
+            db.query(User)
+            .filter(
+                User.organization_id == admin.organization_id,
+                User.role == "admin",
+                User.is_active.is_(True),
+            )
+            .count()
+        )
         if active_admins <= 1:
             raise HTTPException(
                 status_code=400,
@@ -37,6 +103,7 @@ def update_user_role(
     target.role = payload.role
     db.add(
         AuditLog(
+            organization_id=admin.organization_id,
             user_id=admin.id,
             action="role_update",
             resource=f"user:{target.id}",
@@ -46,3 +113,61 @@ def update_user_role(
     db.commit()
     db.refresh(target)
     return target
+
+
+@router.patch("/{user_id}/status", response_model=UserOut)
+def update_user_status(
+    user_id: int,
+    payload: UserStatusUpdateRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("admin")),
+):
+    target = (
+        db.query(User)
+        .filter(User.id == user_id, User.organization_id == admin.organization_id)
+        .first()
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if not payload.is_active and target.role == "admin" and target.is_active:
+        active_admins = (
+            db.query(User)
+            .filter(
+                User.organization_id == admin.organization_id,
+                User.role == "admin",
+                User.is_active.is_(True),
+            )
+            .count()
+        )
+        if active_admins <= 1:
+            raise HTTPException(status_code=400, detail="Cannot disable the last active administrator account.")
+    target.is_active = payload.is_active
+    if not payload.is_active:
+        target.token_version = (target.token_version or 1) + 1
+    db.add(
+        AuditLog(
+            organization_id=admin.organization_id,
+            user_id=admin.id,
+            action="status_update",
+            resource=f"user:{target.id}",
+            details=f"is_active={payload.is_active}",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.get("/audit-logs", response_model=list[AuditLogOut])
+def list_audit_logs(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("admin")),
+):
+    return (
+        db.query(AuditLog)
+        .filter(AuditLog.organization_id == admin.organization_id)
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )

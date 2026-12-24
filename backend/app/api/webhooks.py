@@ -5,8 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import get_current_user
-from app.models.models import GitHubEvent, Repository, User
+from app.core.deps import get_current_user, require_roles
+from app.models.models import AuditLog, GitHubEvent, Repository, User
 from app.schemas.schemas import GitHubEventOut
 from app.services.event_manager import dispatch_sast_job
 from app.services.github_service import extract_github_event_details, verify_github_signature
@@ -25,9 +25,59 @@ def _extract_repo_slug(url: str) -> str:
 @router.get("/events", response_model=list[GitHubEventOut])
 def list_events(
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    return db.query(GitHubEvent).order_by(GitHubEvent.created_at.desc()).limit(50).all()
+    return (
+        db.query(GitHubEvent)
+        .filter(GitHubEvent.organization_id == current_user.organization_id)
+        .order_by(GitHubEvent.created_at.desc())
+        .limit(50)
+        .all()
+    )
+
+
+@router.post("/events/{event_id}/retry")
+def retry_webhook_event(
+    event_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("admin", "analyst")),
+):
+    event = (
+        db.query(GitHubEvent)
+        .filter(GitHubEvent.id == event_id, GitHubEvent.organization_id == current_user.organization_id)
+        .first()
+    )
+    if not event:
+        raise HTTPException(status_code=404, detail="Webhook event not found.")
+    if not event.repository_id:
+        raise HTTPException(status_code=400, detail="Webhook event is not linked to an authorized repository.")
+    repo = (
+        db.query(Repository)
+        .filter(Repository.id == event.repository_id, Repository.organization_id == current_user.organization_id)
+        .first()
+    )
+    if not repo or not repo.is_authorized:
+        raise HTTPException(status_code=400, detail="Linked repository not found or not authorized.")
+    job = dispatch_sast_job(
+        db,
+        repo,
+        trigger_source=f"retry_{event.event_type}",
+        branch=event.branch,
+        commit_sha=event.commit_sha,
+        github_event_id=event.id,
+    )
+    event.processing_status = "scan_triggered"
+    db.add(
+        AuditLog(
+            organization_id=current_user.organization_id,
+            user_id=current_user.id,
+            action="webhook_retry",
+            resource=f"github_event:{event.id}",
+            details=f"Triggered scan job #{job.id}",
+        )
+    )
+    db.commit()
+    return {"status": "scan_triggered", "event_id": event.id, "scan_job_id": job.id}
 
 
 @router.post("/github")
@@ -82,6 +132,7 @@ async def receive_github_webhook(
     )
 
     event = GitHubEvent(
+        organization_id=matched_repo.organization_id if matched_repo else None,
         delivery_id=x_github_delivery,
         event_type=x_github_event,
         repository_full_name=repo_full_name,
@@ -104,7 +155,15 @@ async def receive_github_webhook(
     triggered_job_id = None
     if matched_repo and matched_repo.is_authorized and x_github_event in {"push", "pull_request"}:
         dedup_key = f"gh:{matched_repo.id}:{details['commit_sha'] or x_github_delivery}"
-        job = dispatch_sast_job(db, matched_repo, trigger_source=f"github_{x_github_event}", dedup_key=dedup_key)
+        job = dispatch_sast_job(
+            db,
+            matched_repo,
+            trigger_source=f"github_{x_github_event}",
+            dedup_key=dedup_key,
+            branch=details["branch"],
+            commit_sha=details["commit_sha"],
+            github_event_id=event.id,
+        )
         event.processing_status = "scan_triggered"
         triggered_job_id = job.id
         db.commit()

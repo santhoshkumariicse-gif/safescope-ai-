@@ -32,6 +32,16 @@ export default function Scans() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode]);
 
+  const cancelScan = async (jobId) => {
+    setError('');
+    try {
+      await api.post(`/scans/${jobId}/cancel`);
+      load();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -64,10 +74,12 @@ export default function Scans() {
                   <th className="py-3 px-4">ID</th>
                   <th className="py-3 px-4">Type</th>
                   <th className="py-3 px-4">Target</th>
+                  <th className="py-3 px-4">Commit</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Findings</th>
                   <th className="py-3 px-4">Duration</th>
                   <th className="py-3 px-4">Notes</th>
+                  <th className="py-3 px-4">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-cyber-border/60">
@@ -76,6 +88,9 @@ export default function Scans() {
                     <td className="py-3 px-4 font-mono text-slate-400">#{s.id}</td>
                     <td className="py-3 px-4 uppercase font-mono text-cyan-400">{s.scan_type}</td>
                     <td className="py-3 px-4 text-slate-100">{s.target_name || '-'}</td>
+                    <td className="py-3 px-4 font-mono text-xs text-slate-400">
+                      {s.commit_sha ? s.commit_sha.slice(0, 8) : '-'}
+                    </td>
                     <td className="py-3 px-4">
                       <StatusBadge status={s.status} />
                     </td>
@@ -85,6 +100,18 @@ export default function Scans() {
                     </td>
                     <td className="py-3 px-4 text-xs text-slate-400 max-w-xs truncate">
                       {s.error_message || s.trigger_source || '-'}
+                    </td>
+                    <td className="py-3 px-4">
+                      {!demoMode && (s.status === 'queued' || s.status === 'running') ? (
+                        <button
+                          onClick={() => cancelScan(s.id)}
+                          className="text-xs text-rose-400 hover:text-rose-300 font-semibold"
+                        >
+                          Cancel
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-600">-</span>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -5,10 +5,13 @@ from app.models.models import Finding, FindingHistory
 
 def upsert_finding(db: Session, data: dict) -> tuple[Finding, str]:
     """
-    Create a new finding or update an existing one by fingerprint,
+    Create a new finding or update an existing one by (organization_id, fingerprint),
     tracking lifecycle transitions: open -> fixed -> reopened or recurring.
     """
-    existing = db.query(Finding).filter(Finding.fingerprint == data["fingerprint"]).first()
+    q = db.query(Finding).filter(Finding.fingerprint == data["fingerprint"])
+    if data.get("organization_id") is not None:
+        q = q.filter(Finding.organization_id == data["organization_id"])
+    existing = q.first()
     now = datetime.now(timezone.utc)
 
     if not existing:
@@ -28,6 +31,8 @@ def upsert_finding(db: Session, data: dict) -> tuple[Finding, str]:
     existing.last_seen_at = now
     existing.seen_count += 1
     existing.scan_job_id = data.get("scan_job_id", existing.scan_job_id)
+    if data.get("commit_sha"):
+        existing.commit_sha = data["commit_sha"]
     existing.evidence = data.get("evidence") or existing.evidence
     if data.get("category") and data["category"] != "other":
         existing.category = data["category"]

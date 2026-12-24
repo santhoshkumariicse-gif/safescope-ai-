@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "dev-only-change-me-safescope-local-secret-key-2026"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    RATE_LIMIT_ENABLED: bool = True
+    AUTH_RATE_LIMIT_PER_MINUTE: int = 30
+    SCAN_RATE_LIMIT_PER_MINUTE: int = 20
+    MAX_CONCURRENT_SCANS_PER_TARGET: int = 2
+    STALE_SCAN_MINUTES: int = 30
+    GIT_AUTO_CLONE_ENABLED: bool = False
 
     # Database — PostgreSQL for Docker/production, SQLite supported for local dev
     DATABASE_URL: str = "sqlite:///./data/safescope.db"
