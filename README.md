@@ -63,6 +63,7 @@ cd "d:\clg project\backend"
 
 ## Verified Live Stack & Measured Results
 - **All 8 Docker services verified live:** PostgreSQL 16, Redis 7, FastAPI + Semgrep `1.190.0`, Celery worker, React/Nginx (`http://127.0.0.1:5173`), OWASP ZAP `2.17.1`, OWASP Juice Shop (`127.0.0.1:3000`), and OWASP WebGoat (`127.0.0.1:8081`).
-- **Real dataset:** `217` independently verified findings (`20` Semgrep SAST + `197` unique passive ZAP DAST) stored in [ml/datasets/verified_findings.csv](ml/datasets/verified_findings.csv).
+- **Real dataset:** `499` independently verified findings (`20` Semgrep SAST + `479` unique passive+active ZAP DAST, including active SQLi `zap-40018` at `/rest/products/search`) stored in [ml/datasets/verified_findings.csv](ml/datasets/verified_findings.csv).
+- **Root-cause grouping & correlation ablation:** `499` raw alerts → `13` root-cause groups (`97.39%` reduction via `GET /api/v1/findings/grouped`); `SAST #7 (routes/search.ts:23) ↔ DAST #499 (/rest/products/search)` ranked #1 at **`0.85`** across `9,580` evaluated pairs (`100%` precision at `≥ 0.75`).
 - **Measured E1–E5 table & chart:** See [docs/EVALUATION_PLAN.md](docs/EVALUATION_PLAN.md), [ml/artifacts/evaluation/evaluation_summary.md](ml/artifacts/evaluation/evaluation_summary.md), and [ml/artifacts/evaluation/e1_e5_prf1.png](ml/artifacts/evaluation/e1_e5_prf1.png).
 - **Full engineering & bug-fix log:** [docs/PHASE_NOTES.md](docs/PHASE_NOTES.md).
