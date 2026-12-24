@@ -111,8 +111,23 @@ def run_zap_scan(
     base = settings.ZAP_API_URL.rstrip("/")
     params_auth = {"apikey": settings.ZAP_API_KEY} if settings.ZAP_API_KEY else {}
 
-    with httpx.Client(timeout=30.0, follow_redirects=False) as client:
-        # 1. Trigger spider crawl (controlled rate)
+    with httpx.Client(timeout=90.0, follow_redirects=False) as client:
+        # 1. Seed normal target root (+ optional benign Juice Shop SPA API routes) so spider sees SPA endpoints
+        try:
+            client.get(
+                f"{base}/JSON/core/action/accessUrl/",
+                params={**params_auth, "url": target_url, "followRedirects": "false"},
+            )
+            if "juice-shop" in target_url:
+                for api_path in ("/rest/products/search?q=apple", "/rest/user/login", "/rest/user/whoami"):
+                    client.get(
+                        f"{base}/JSON/core/action/accessUrl/",
+                        params={**params_auth, "url": f"{target_url.rstrip('/')}{api_path}", "followRedirects": "false"},
+                    )
+        except Exception:
+            logger.debug("Optional ZAP URL seeding skipped")
+
+        # 2. Trigger spider crawl (controlled rate)
         spider_res = client.get(
             f"{base}/JSON/spider/action/scan/",
             params={**params_auth, "url": target_url, "maxChildren": "20", "recurse": "true"},
@@ -130,15 +145,20 @@ def run_zap_scan(
                 break
             time.sleep(2)
 
-        # 2. Optional active scan (only if explicitly approved)
+        # 3. Optional active scan (only if explicitly approved; rate-limited)
         if mode == "active":
+            delay_ms = int(1000 / max(1, settings.ZAP_MAX_REQUESTS_PER_SECOND))
+            client.get(
+                f"{base}/JSON/ascan/action/setOptionDelayInMs/",
+                params={**params_auth, "Integer": str(delay_ms)},
+            )
             ascan_res = client.get(
                 f"{base}/JSON/ascan/action/scan/",
                 params={**params_auth, "url": target_url, "recurse": "true"},
             )
             ascan_res.raise_for_status()
             ascan_id = ascan_res.json().get("scan", "0")
-            for _ in range(60):
+            for _ in range(120):
                 st = client.get(
                     f"{base}/JSON/ascan/view/status/",
                     params={**params_auth, "scanId": ascan_id},
@@ -148,10 +168,10 @@ def run_zap_scan(
                     break
                 time.sleep(3)
 
-        # 3. Collect alerts
+        # 4. Collect alerts (up to 1000 so active findings are not truncated behind passive headers)
         alerts_res = client.get(
             f"{base}/JSON/core/view/alerts/",
-            params={**params_auth, "baseurl": target_url, "start": "0", "count": "200"},
+            params={**params_auth, "baseurl": target_url, "start": "0", "count": "1000"},
         )
         alerts_res.raise_for_status()
         alerts = alerts_res.json().get("alerts") or []

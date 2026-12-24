@@ -315,6 +315,12 @@ def test_correlation_ml_shap_dashboard_and_pdf_report():
     assert r_dash.status_code == 200
     assert r_dash.json()["summary"]["total_findings"] >= 2
 
+    # Root-cause grouped findings endpoint
+    r_grp = client.get("/api/v1/findings/grouped", headers=headers)
+    assert r_grp.status_code == 200
+    assert r_grp.json()["root_cause_groups_count"] >= 1
+    assert r_grp.json()["raw_findings_count"] >= r_grp.json()["root_cause_groups_count"]
+
     # PDF Report generation & download
     r_rep = client.post(
         "/api/v1/reports/generate",
