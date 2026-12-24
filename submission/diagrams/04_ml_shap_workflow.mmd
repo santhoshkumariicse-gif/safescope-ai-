@@ -1,0 +1,10 @@
+flowchart TD
+    F["Finding Record\n(PostgreSQL)"] --> FE["Extract 10 Features:\nseverity, is_dast, is_sast, has_evidence,\nhas_cwe, has_parameter, scanner_conf,\nseen_count, is_high_risk_cat, ev_len_norm"]
+    FE --> M{"Trained RF Artifact\nsafescope_rf.joblib\nLoaded?"}
+    M -- No --> RB["Transparent Rule Baseline Fallback\n(rule-baseline-v1)"]
+    M -- Yes --> Pipe["sklearn Pipeline:\nSimpleImputer(median) -> RandomForestClassifier"]
+    Pipe --> Pred["Save Separate Fields:\nml_prediction + ml_confidence\n(never overwrites severity or verification_status)"]
+    Pipe --> Unwrap["Unwrap Pipeline:\nimputer.transform(X) -> TreeExplainer(clf)"]
+    Unwrap --> SHAP["Compute Local SHAP Values\n& Sort Top Feature Drivers"]
+    SHAP --> Warn["Attach Disclaimer:\n'Triage aid only - NOT proof of vulnerability'"]
+    Warn --> UI["React Findings Detail Modal\n(GET /api/v1/ml/explain/{id})"]

@@ -1,0 +1,45 @@
+flowchart LR
+    Admin(("Admin"))
+    Analyst(("Security Analyst"))
+    Viewer(("Viewer"))
+    GH(("GitHub Webhooks"))
+
+    subgraph Sys["SafeScope AI Platform"]
+        UC1(["Register / Login (JWT)"])
+        UC2(["Manage Users & RBAC"])
+        UC3(["Register Authorized Repos & Sites"])
+        UC4(["Verify Website Ownership"])
+        UC5(["Trigger SAST / DAST Scans"])
+        UC6(["Inspect Findings & Root-Cause Groups"])
+        UC7(["Review Correlations & Verify Status"])
+        UC8(["View ML Predictions & SHAP"])
+        UC9(["Generate & Download PDF Reports"])
+        UC10(["Receive Signed Push/PR Events"])
+    end
+
+    Admin --> UC1
+    Admin --> UC2
+    Admin --> UC3
+    Admin --> UC4
+    Admin --> UC5
+    Admin --> UC6
+    Admin --> UC7
+    Admin --> UC8
+    Admin --> UC9
+
+    Analyst --> UC1
+    Analyst --> UC3
+    Analyst --> UC4
+    Analyst --> UC5
+    Analyst --> UC6
+    Analyst --> UC7
+    Analyst --> UC8
+    Analyst --> UC9
+
+    Viewer --> UC1
+    Viewer --> UC6
+    Viewer --> UC8
+    Viewer --> UC9
+
+    GH --> UC10
+    UC10 -. triggers .-> UC5

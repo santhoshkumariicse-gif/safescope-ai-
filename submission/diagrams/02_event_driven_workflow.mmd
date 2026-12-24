@@ -1,0 +1,13 @@
+flowchart LR
+    A["Trigger:\nGitHub Webhook OR Manual UI Scan"] --> B{"HMAC-SHA256 Valid\n& Not Duplicate?\n(Webhook only)"}
+    B -- No --> R["Reject (401) or\nIgnore (duplicate_ignored)"]
+    B -- Yes --> C["Create ScanJob\n(status=queued) in PostgreSQL"]
+    C --> D["Dispatch to Redis Broker\n(Celery task)"]
+    D --> E["Worker Sets status=running\n& Checks Auth / SSRF / Path Guard"]
+    E --> F["Execute Semgrep 1.190.0\nor OWASP ZAP 2.17.1"]
+    F --> G["Normalize Severity, CWE,\nCategory & Code/URL Evidence"]
+    G --> H["Upsert by SHA-256 Fingerprint\n(open / recurring / reopened)"]
+    H --> I["Run Evidence Correlation\n(keeps verification_status=unverified)"]
+    I --> J["Score with Random Forest\n(keeps ml_confidence separate)"]
+    J --> K["Update ScanJob\n(status=completed, duration_sec)"]
+    K --> L["React Dashboard Polls / Views\nFindings, Grouped, SHAP & PDF"]

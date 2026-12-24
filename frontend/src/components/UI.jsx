@@ -65,8 +65,8 @@ export function StatusBadge({ status }) {
   const item = config[key] || { cls: 'bg-slate-500/15 text-slate-300 border-slate-500/30', icon: Info };
   const Icon = item.icon;
   return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border ${item.cls}`}>
-      <Icon className="w-3 h-3" />
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium border ${item.cls}`}>
+      <Icon className="w-3 h-3 shrink-0" />
       {key.replaceAll('_', ' ')}
     </span>
   );

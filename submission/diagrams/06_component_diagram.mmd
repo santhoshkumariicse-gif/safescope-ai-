@@ -1,0 +1,28 @@
+flowchart TB
+    subgraph FE_Pkg["frontend/ (React 18 + Vite + Tailwind)"]
+        Pages["10 Pages:\nLogin, Register, Overview, Repos,\nWebsites, Findings, Scans, AI, Reports, Users, Settings"]
+        API_Client["src/api/client.js (Axios + JWT interceptor)"]
+        Pages --> API_Client
+    end
+
+    subgraph BE_Pkg["backend/app/ (FastAPI)"]
+        Routers["api/ Routers:\nauth, users, repos, websites, findings,\nscans, webhooks, analysis, dashboard_reports"]
+        CoreMod["core/: config, security, database, deps, logging"]
+        Svc["services/:\ngithub, sast, dast, event_manager, celery_app,\ncorrelation_engine, ml, shap, report"]
+        Utils["utils/: url_validator, normalizers, lifecycle"]
+        Routers --> Svc
+        Routers --> CoreMod
+        Svc --> Utils
+        Svc --> CoreMod
+    end
+
+    subgraph ML_Pkg["ml/ (Offline Pipeline)"]
+        Train["train_model.py (GroupShuffleSplit)"]
+        Export["export_findings_from_api.py"]
+        Eval["evaluate_experiments.py"]
+        Artifacts["artifacts/safescope_rf.joblib + metadata.json"]
+        Train --> Artifacts
+    end
+
+    API_Client --> Routers
+    Artifacts -. mounted read-only /ml .-> Svc

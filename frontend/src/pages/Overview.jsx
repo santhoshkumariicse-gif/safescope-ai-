@@ -128,6 +128,7 @@ export default function Overview() {
                   <XAxis dataKey="name" stroke="#94a3b8" fontSize={12} />
                   <YAxis stroke="#94a3b8" fontSize={12} allowDecimals={false} />
                   <Tooltip
+                    cursor={{ fill: 'rgba(255, 255, 255, 0.05)' }}
                     contentStyle={{
                       backgroundColor: '#0d1526',
                       border: '1px solid #1e2f4f',
@@ -163,14 +164,18 @@ export default function Overview() {
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    outerRadius={88}
-                    label={({ name, value }) => `${name.replaceAll('_', ' ')}: ${value}`}
+                    outerRadius={72}
+                    label={({ name, value }) => {
+                      const short = name === 'needs_manual_review' ? 'review' : name === 'likely_false_positive' ? 'likely FP' : name === 'likely_valid' ? 'likely valid' : name.replaceAll('_', ' ');
+                      return `${short}: ${value}`;
+                    }}
                   >
                     {mlData.map((_, i) => (
                       <Cell key={i} fill={ML_COLORS[i % ML_COLORS.length]} />
                     ))}
                   </Pie>
                   <Tooltip
+                    cursor={{ fill: 'rgba(255, 255, 255, 0.05)' }}
                     contentStyle={{
                       backgroundColor: '#0d1526',
                       border: '1px solid #1e2f4f',

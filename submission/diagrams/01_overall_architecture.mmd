@@ -1,0 +1,34 @@
+flowchart TB
+    %% Implemented Architecture of SafeScope AI (commit c664967)
+    User["Developer / Security Analyst / Admin"] --> FE["React 18 + Vite + Tailwind + Nginx\n(127.0.0.1:5173)"]
+    GH["GitHub Push / PR Webhooks"] -->|HMAC-SHA256| API["FastAPI REST API\n(34+ routes, 127.0.0.1:8000)"]
+    FE -->|/api proxy + JWT| API
+
+    subgraph Core["Backend Core & Security Layer (Implemented)"]
+        API --> Auth["JWT + bcrypt + RBAC\n(admin / analyst / viewer)"]
+        API --> Guard["SSRF Guard, Ownership Gate,\nPath Traversal Guard"]
+        API --> EM["Event Manager & Deduplication"]
+        API --> Group["Root-Cause Alert Grouper\n(GET /api/v1/findings/grouped)"]
+    end
+
+    EM --> Redis[("Redis 7 Broker\n(internal only)")]
+    Redis --> Worker["Celery Worker\n(run_sast_job / run_dast_job)"]
+    Worker --> Semgrep["Semgrep 1.190.0 OSS\n(/opt/semgrep-venv, p/owasp-top-ten)"]
+    Worker --> ZAP["OWASP ZAP 2.17.1\n(Passive Default / Approved Lab Active)"]
+
+    Semgrep --> Norm["Normalizer + CWE Priority Map\n+ Fingerprint Lifecycle"]
+    ZAP --> Norm
+    Norm --> DB[("PostgreSQL 16\n(10 SQLAlchemy tables, pgdata)")]
+    Worker --> Corr["Rule-Based Evidence Correlation\n(optional same_app_only=true)"]
+    Corr --> DB
+    API --> ML["Random Forest (rf-real-v2-audited)\n+ SHAP TreeExplainer"]
+    ML --> DB
+    API --> PDF["ReportLab PDF Exporter"]
+    Auth --> DB
+
+    subgraph Planned["Planned / Future Work (Not Yet Implemented)"]
+        P1["Authenticated Active DAST\n(WebGoat session auth)"]
+        P2["Multi-App Dataset (5-10 apps)\n& Active Learning Loop"]
+    end
+    ZAP -. planned .-> P1
+    ML -. planned .-> P2

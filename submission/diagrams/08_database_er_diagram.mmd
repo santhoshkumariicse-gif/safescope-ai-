@@ -1,0 +1,90 @@
+erDiagram
+    USERS ||--o{ REPOSITORIES : owns
+    USERS ||--o{ WEBSITES : owns
+    USERS ||--o{ REPORTS : generates
+    USERS ||--o{ AUDIT_LOGS : performs
+    REPOSITORIES ||--o{ GITHUB_EVENTS : receives
+    REPOSITORIES ||--o{ SCAN_JOBS : scanned_by
+    WEBSITES ||--o{ SCAN_JOBS : scanned_by
+    SCAN_JOBS ||--o{ FINDINGS : produces
+    REPOSITORIES ||--o{ FINDINGS : contains
+    WEBSITES ||--o{ FINDINGS : exposes
+    FINDINGS ||--o{ FINDING_HISTORY : tracks
+    FINDINGS ||--o{ CORRELATED_FINDINGS : sast_side
+    FINDINGS ||--o{ CORRELATED_FINDINGS : dast_side
+
+    USERS {
+        int id PK
+        string email UK
+        string password_hash
+        string role
+        bool is_active
+    }
+    REPOSITORIES {
+        int id PK
+        string name
+        string github_url
+        string local_path
+        bool is_authorized
+    }
+    WEBSITES {
+        int id PK
+        string url
+        string environment
+        bool ownership_verified
+        bool active_scan_approved
+    }
+    GITHUB_EVENTS {
+        int id PK
+        string delivery_id UK
+        string event_type
+        string commit_sha
+        bool signature_valid
+    }
+    SCAN_JOBS {
+        int id PK
+        string scan_type
+        string status
+        int findings_count
+        float duration_seconds
+    }
+    FINDINGS {
+        int id PK
+        string fingerprint
+        string source
+        string rule_id
+        string category
+        string severity
+        string verification_status
+        string lifecycle_status
+        string cwe_id
+        string ml_prediction
+        float ml_confidence
+        json shap_explanation
+    }
+    FINDING_HISTORY {
+        int id PK
+        int finding_id FK
+        string event_type
+        string old_value
+        string new_value
+    }
+    CORRELATED_FINDINGS {
+        int id PK
+        int sast_finding_id FK
+        int dast_finding_id FK
+        float correlation_score
+        string verification_status
+    }
+    REPORTS {
+        int id PK
+        string title
+        string file_name
+        int findings_count
+    }
+    AUDIT_LOGS {
+        int id PK
+        int user_id FK
+        string action
+        string resource
+    }

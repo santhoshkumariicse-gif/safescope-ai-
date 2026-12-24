@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant W as Celery Worker
+    participant DB as PostgreSQL 16
+    participant C as Correlation Engine
+    participant API as FastAPI /correlations
+    participant A as Security Analyst
+
+    W->>DB: Save normalized Semgrep findings (source="semgrep")
+    W->>DB: Save normalized ZAP findings (source="owasp_zap")
+    W->>C: run_correlation(min_score=0.45, same_app_only=true/false)
+    C->>DB: Query all Semgrep x ZAP pairs
+    alt same_app_only == true
+        C->>C: infer_app_key(sast) vs infer_app_key(dast)
+        C->>C: Skip cross-app pairs (eliminates 10/12 noise!)
+    end
+    C->>C: Score signals: category (0.45) + CWE (0.20) + token overlap (<=0.25) + param (0.10)
+    C->>DB: Insert CorrelatedFinding (verification_status="unverified")
+    A->>API: GET /api/v1/correlations
+    API-->>A: Ranked candidate pairs + rationale (never auto-confirmed)
+    A->>DB: Manual review updates Finding.verification_status

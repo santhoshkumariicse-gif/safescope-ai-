@@ -1,0 +1,165 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{hyperref}
+
+\begin{document}
+
+\title{An Event-Driven Evidence-Correlated Framework for Real-Time Web Application Vulnerability Detection Using Hybrid Static-Dynamic Analysis and Explainable Machine Learning}
+
+\author{\IEEEauthorblockN{[Author Name 1], [Author Name 2]}
+\IEEEauthorblockA{[Department of Computer Science and Engineering]\\
+[Institution Name], [City, Country]\\
+\{[email1], [email2]\}@[institution.edu]}}
+
+\maketitle
+
+\begin{abstract}
+Continuous web application delivery challenges periodic, manual security audits. Static Application Security Testing (SAST) tools detect insecure code patterns without runtime context, whereas Dynamic Application Security Testing (DAST) tools observe live HTTP behavior but generate high alert volume and miss unexercised or authenticated code paths. This paper presents \textbf{SafeScope AI}, an open-source, event-driven security monitoring framework integrating HMAC-SHA256-verified GitHub webhooks, isolated Semgrep~1.190.0 SAST, ownership-verified OWASP ZAP~2.17.1 DAST, root-cause alert grouping, rule-based evidence correlation with optional same-application scoping, a Random Forest alert-triage classifier, and SHAP \texttt{TreeExplainer} attributions. SafeScope AI separates scanner severity, model confidence, and human verification status so neither scanner agreement nor model explanations are misrepresented as proof of exploitability. In audited evaluation across isolated local Docker instances of \textbf{OWASP Juice Shop} and \textbf{OWASP WebGoat} (504 raw alerts $\rightarrow$ 499 deduplicated findings: 20 Semgrep, 479 unique passive+active ZAP; 18 confirmed, 337 needing manual review, 144 informational false positives), root-cause grouping reduced 499 findings to 13 actionable groups (97.39\% reduction). Under strict triage precision ($\mathrm{TP}/n$), raw combination (E3) achieved 0.0361 precision (0.1111 known-label precision excluding 337 indeterminate alerts) and 1.0000 recall among discovered confirmed findings. Across 9,580 unscoped SAST--DAST pairs, 10 of 12 matches at score $\ge 0.45$ were cross-application noise; enabling same-application scoping (3,832 pairs) eliminated all cross-application noise, and requiring route/file token overlap ($\ge 0.75$) isolated the single exact match (\texttt{routes/search.ts:23} $\leftrightarrow$ \texttt{GET /rest/products/search}, CWE-89, score 0.85, kept \texttt{unverified}). On strictly held-out cross-application ML evaluation (\texttt{GroupShuffleSplit}, Juice Shop $n{=}487$ train $\rightarrow$ WebGoat $n{=}12$ single-class test), Random Forest achieved 8/12 (66.67\%) recall (macro F1 = 0.4000; PR-AUC = N/A due to zero-support absent classes) versus 11/12 (91.67\%, macro F1 = 0.4783) for the rule-based baseline, transparently showing that larger multi-application, non-proxy datasets are required before claiming ML superiority.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Web Application Security, DevSecOps, SAST, DAST, Evidence Correlation, Explainable AI, SHAP, Random Forest, Event-Driven Architecture
+\end{IEEEkeywords}
+
+\section{Introduction}
+Modern web applications evolve rapidly through continuous commits and pull requests, increasing the likelihood of introducing vulnerabilities such as SQL injection (CWE-89), path traversal (CWE-22/CWE-73), code injection (CWE-95), and open redirects (CWE-601). Relying exclusively on one analysis paradigm leaves blind spots: SAST tools inspect source code without executing it, whereas DAST tools probe live HTTP interfaces without seeing internal code paths.
+
+Combining both scanners introduces alert fatigue when repeated HTTP header warnings and informational detections drown out high-impact findings. Furthermore, opaque machine learning scores can mislead analysts if scanner severity, model confidence, and human verification are conflated. SafeScope AI addresses these engineering and research challenges with an auditable, authorization-first monitoring pipeline.
+
+\section{Related Work}
+Open-source security benchmarks such as OWASP Juice Shop~\cite{owasp_juiceshop} and OWASP WebGoat~\cite{owasp_webgoat} enable reproducible evaluation of web application scanners under controlled, authorized conditions. Semgrep Community Edition~\cite{semgrep_oss} provides fast, pattern- and taint-based static analysis across multiple languages, while OWASP ZAP~\cite{owasp_zap} supplies passive and active dynamic scanning via an automation-friendly REST API.
+
+For interpretable triage, Breiman~\cite{breiman2001random} established Random Forests as an ensemble of randomized decision trees robust to heterogeneous tabular features, implemented in scikit-learn~\cite{pedregosa2011scikit}. To explain individual predictions, Lundberg and Lee~\cite{lundberg2017unified} unified additive feature attribution via Shapley values (SHAP), and Lundberg et al.~\cite{lundberg2020local} introduced \texttt{TreeExplainer} for efficient exact local explanations on tree ensembles.
+
+\section{Problem Statement and Research Gap}
+Existing open-source workflows rarely integrate all of the following within a single auditable platform: (1) HMAC-SHA256-verified, replay-deduplicated GitHub event ingestion; (2) SSRF-hardened, ownership-verified DAST execution; (3) root-cause alert grouping preserving raw evidence; (4) explainable SAST--DAST evidence correlation with same-application scoping and explicit non-auto-confirmation; and (5) leakage-free grouped ML evaluation paired with SHAP attributions and honest reporting of evaluation limitations.
+
+\section{Proposed Methodology and System Architecture}
+SafeScope AI comprises eight loopback-isolated Docker services (PostgreSQL~16, Redis~7, FastAPI backend, Celery worker, React~18/Vite/Tailwind/Nginx frontend, OWASP ZAP~2.17.1, OWASP Juice Shop, and OWASP WebGoat). Source diagrams are maintained in \texttt{submission/diagrams/}.
+
+\subsection{Security Controls and Event Orchestration}
+Incoming GitHub \texttt{push} and \texttt{pull\_request} webhooks are validated via constant-time HMAC-SHA256 verification and deduplicated by \texttt{X-GitHub-Delivery}. Authorized repositories are restricted to \texttt{SEMGREP\_ALLOWED\_BASE\_DIR} to prevent path traversal. Dynamic scan targets must pass scheme restriction (\texttt{http}/\texttt{https}), embedded-credential rejection, DNS/IP private/loopback/link-local/metadata blocking (unless explicit isolated lab mode is enabled), ownership-token verification, and dual-flag active-scan approval.
+
+\subsection{Hybrid Scanning and Root-Cause Grouping}
+Semgrep~1.190.0 runs inside an isolated Python virtual environment (\texttt{/opt/semgrep-venv}) with \texttt{SEMGREP\_SEND\_METRICS=off} using \texttt{p/owasp-top-ten}; local code snippets are read directly from authorized files when OSS omits inline lines. OWASP ZAP~2.17.1 runs passive-first via its REST API, with HTTP client logging suppressed to prevent API-key leakage. Findings are normalized using an authoritative CWE-first map, deduplicated by SHA-256 fingerprint across lifecycle states (\texttt{open}, \texttt{recurring}, \texttt{fixed}, \texttt{reopened}), and optionally grouped by root cause (\texttt{(source, rule\_id, category)}) via \texttt{GET /api/v1/findings/grouped}.
+
+\subsection{Rule-Based Evidence Correlation}
+Each Semgrep--ZAP pair is scored additively across matching vulnerability category ($+0.45$), canonical CWE identifier ($+0.20$), route/file semantic token overlap ($\le +0.25$), and runtime parameter presence in static evidence ($+0.10$), capped at $1.0$. An optional \texttt{same\_app\_only} flag skips cross-application pairs. Crucially, every correlated record retains \texttt{verification\_status="unverified"} until reviewed by an analyst.
+
+\subsection{Machine Learning Triage and SHAP Explanations}
+Ten numeric features are extracted per finding: \texttt{severity\_score}, \texttt{is\_dast}, \texttt{is\_sast}, \texttt{has\_evidence}, \texttt{has\_cwe}, \texttt{has\_parameter}, \texttt{scanner\_conf\_score}, \texttt{seen\_count}, \texttt{is\_high\_risk\_category}, and \texttt{evidence\_length\_norm}. A scikit-learn \texttt{Pipeline} (\texttt{SimpleImputer(median)} $\rightarrow$ \texttt{RandomForestClassifier}, 200 trees, \texttt{class\_weight="balanced"}) predicts \texttt{likely\_valid}, \texttt{needs\_manual\_review}, or \texttt{likely\_false\_positive} separately from scanner severity and verification status. To ensure compatibility with \texttt{shap.TreeExplainer}, the pipeline is unwrapped (\texttt{imputer.transform(X)} $\rightarrow$ \texttt{TreeExplainer(clf)}), displaying top feature drivers alongside an explicit disclaimer that explanations are triage aids rather than proof of exploitability.
+
+\section{Experimental Setup and Units of Analysis}
+Experiments executed on Windows~10 Home (15.7~GB RAM, Intel Core i5-1334U, WSL~2, Docker~29.10.2) across 8 completed Semgrep scans (median 32.09~s), 2 passive ZAP scans (median 11.53~s), and 1 controlled rate-limited (5~req/s) active ZAP scan on isolated local Juice Shop (stopped cleanly after 3,257 requests; 484 raw ZAP alerts retrieved). To prevent misleading comparisons, Table~\ref{tab:units} separates all five units of analysis.
+
+\begin{table}[htbp]
+\caption{Audited Units of Analysis (Commit \texttt{c664967})}
+\label{tab:units}
+\centering
+\begin{tabular}{@{}lrl@{}}
+\toprule
+Unit & Count & Description \\
+\midrule
+Raw scanner alerts & 504 & 20 Semgrep + 484 ZAP before dedup \\
+Deduplicated findings & 499 & 20 Semgrep + 479 unique ZAP \\
+Root-cause groups & 13 & 8 Semgrep + 5 ZAP rules (97.39\% drop) \\
+Distinct ML feature vectors & 30 & Repeated ZAP headers share vectors \\
+Unscoped SAST$\times$DAST pairs & 9,580 & $20 \times 479$ (3,832 same-app) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Independent verification of the 499 deduplicated findings yielded 18 confirmed vulnerable patterns (17 Semgrep inspected source lines + 1 active ZAP SQLi finding \texttt{\#499}), 337 \texttt{needs\_manual\_review} (3 \texttt{res.sendFile} routes + 334 CORS/CSP/error-disclosure alerts), and 144 \texttt{likely\_false\_positive} (\texttt{zap-10109} informational SPA detections).
+
+\section{Audited Results and Discussion}
+
+\subsection{Scanner Comparison (E1--E3)}
+An independent metric-integrity audit (\texttt{docs/RESEARCH\_AUDIT\_REPORT.md}) identified that omitting indeterminate \texttt{needs\_manual\_review} (NR) alerts inflates apparent precision. Table~\ref{tab:e1e3} therefore reports \textbf{Strict Precision} ($\mathrm{TP}/n$) alongside \textbf{Known-Label Precision} ($\mathrm{TP}/(\mathrm{TP}+\mathrm{FP})$), \textbf{Actionable Rate} ($(\mathrm{TP}+\mathrm{NR})/n$), and \textbf{Noise Capture Rate} ($\mathrm{FP}/144$).
+
+\begin{table}[htbp]
+\caption{Audited Scanner Comparison (Unit = Deduplicated Findings, $n{=}499$)}
+\label{tab:e1e3}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Exp. & $n$ & TP & NR & FP & Strict P & KL-P$^{\mathrm{a}}$ & Rec.$^{\mathrm{b}}$ \\
+\midrule
+E1: Semgrep & 20 & 17 & 3 & 0 & 0.8500 & 1.0000 & 0.9444 \\
+E2: ZAP & 479 & 1 & 334 & 144 & 0.0021 & 0.0069 & 0.0556 \\
+E3: Combined & 499 & 18 & 337 & 144 & 0.0361 & 0.1111 & 1.0000 \\
+\bottomrule
+\multicolumn{8}{@{}l}{\scriptsize $^{\mathrm{a}}$Excludes NR from denominator. $^{\mathrm{b}}$Among 18 discovered confirmed findings.}
+\end{tabular}
+\end{table}
+
+Strict F1-scores were 0.8947 (E1), 0.0040 (E2), and 0.0696 (E3). Actionable rates were 1.0000 (E1), 0.6994 (E2), and 0.7114 (E3). Noise capture rates were 0.0000 (E1) and 1.0000 (E2, E3). Notably, Semgrep missed WebGoat's \texttt{xss}, \texttt{commandinjection}, \texttt{ssrf}, and \texttt{deserialization} lessons (0 alerts each), while unauthenticated ZAP returned 0 alerts on WebGoat due to login redirection.
+
+\subsection{Evidence Correlation Ablation (E4)}
+Table~\ref{tab:corr} demonstrates why same-application scoping and route/file token overlap are both essential.
+
+\begin{table}[htbp]
+\caption{Evidence Correlation Ablation (Unit = SAST$\times$DAST Pairs)}
+\label{tab:corr}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Configuration & Evaluated & Matched & True Match & Prec. \\
+\midrule
+Unscoped, $\ge 0.45$ & 9,580 & 12 & 1 & 8.33\% \\
+Same-app, $\ge 0.45$ & 3,832 & 2 & 1 & 50.00\% \\
+Same-app, $\ge 0.75$ & 3,832 & 1 & 1 & 100.00\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The top-ranked pair (score 0.85, kept \texttt{unverified}) linked Semgrep finding \texttt{\#7} (\texttt{juice-shop/routes/search.ts:23}, CWE-89) with active ZAP finding \texttt{\#499} (\texttt{zap-40018}, \texttt{GET /rest/products/search?q=}, CWE-89) via matching category, matching CWE, and overlapping route tokens (\texttt{products}, \texttt{search}).
+
+\subsection{Strictly Held-Out ML Evaluation (E5)}
+To eliminate in-sample leakage discovered during the audit (Random Forest memorized 487/487 Juice Shop training rows), Table~\ref{tab:ml} reports \emph{only} held-out WebGoat predictions ($n{=}12$, single class \texttt{likely\_valid}).
+
+\begin{table}[htbp]
+\caption{Strictly Held-Out Cross-App ML Evaluation (WebGoat, $n{=}12$)}
+\label{tab:ml}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & Recall ($n{=}12$) & Macro F1 & Macro PR-AUC \\
+\midrule
+Random Forest (\texttt{rf-real-v2-audited}) & 8/12 (66.67\%) & 0.4000 & N/A$^{\mathrm{c}}$ \\
+Rule-Based Baseline & 11/12 (91.67\%) & 0.4783 & N/A \\
+\bottomrule
+\multicolumn{4}{@{}l}{\scriptsize $^{\mathrm{c}}$Two classes have 0 test support; zero-padded average omitted.}
+\end{tabular}
+\end{table}
+
+The rule-based baseline outperformed Random Forest on held-out WebGoat. An earlier \texttt{macro PR-AUC = 0.3333} was traced to zero-padded averaging $(0{+}1{+}0)/3$ across absent classes and corrected in \texttt{ml/train\_model.py} to return \texttt{null} (\texttt{N/A}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\columnwidth]{../ml/artifacts/evaluation/e1_e5_prf1.png}
+\caption{Historical pre-audit E1--E5 bar plot archived from \texttt{ml/artifacts/evaluation/e1\_e5\_prf1.png}; see Table~\ref{tab:e1e3} and Table~\ref{tab:ml} for the audited strict-precision and leakage-free held-out metrics.}
+\label{fig:e1e5}
+\end{figure}
+
+\section{Limitations}
+\begin{enumerate}
+\item \textbf{Two-application dataset and single-class holdout:} Only Juice Shop and WebGoat were scanned, preventing multi-class held-out PR-AUC estimation.
+\item \textbf{Label-proxy separability (98.8\%):} The tuple \texttt{(source, severity\_score, has\_cwe)} deterministically separates 493/499 rows, meaning the Random Forest largely approximates the verification rubric rather than independent exploitability cues.
+\item \textbf{Unauthenticated DAST and SAST rule coverage:} WebGoat redirected unauthenticated ZAP traffic to login; Semgrep \texttt{p/owasp-top-ten} missed four WebGoat vulnerability categories.
+\item \textbf{Feature repetition:} The 499 findings collapse into 30 distinct feature vectors and 13 root-cause groups.
+\item \textbf{Unverified correlation match:} Even the 0.85 score pair remains \texttt{unverified} until manual analyst review.
+\end{enumerate}
+
+\section{Conclusion and Future Work}
+SafeScope AI delivers an auditable, containerized, security-hardened platform uniting event-driven GitHub ingestion, Semgrep SAST, ownership-verified OWASP ZAP DAST, root-cause alert grouping (97.39\% reduction), same-application evidence correlation, Random Forest triage, SHAP explanations, and PDF reporting. Equally importantly, our independent metric-integrity audit provides a transparent baseline distinguishing strict triage precision, unit-of-analysis boundaries, same-app correlation gains, and cross-application ML limitations. Future work includes expanding to 5--10 diverse benchmark applications with non-proxy labels, integrating authenticated active DAST in isolated staging, multi-language AST taint mapping, and analyst active-learning feedback loops.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
