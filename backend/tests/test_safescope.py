@@ -506,3 +506,155 @@ def test_regression_report_download_blocks_outside_reports_dir():
     headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     r = client.get(f"/api/v1/reports/{evil_id}/download", headers=headers)
     assert r.status_code == 403
+
+
+def test_ml_batch_prediction_parity_and_edge_cases(tmp_path):
+    """Prove vectorized score_findings_batch() matches score_finding() identically."""
+    import joblib
+    import numpy as np
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+    from app.services.ml_service import rule_baseline_predict, score_finding, score_findings_batch
+
+    def _make_sample_findings():
+        return [
+            Finding(
+                source="owasp_zap",
+                rule_id="40018",
+                category="sql_injection",
+                title="SQL Injection",
+                severity="high",
+                scanner_confidence="high",
+                cwe_id="CWE-89",
+                parameter="q",
+                evidence="SQL syntax error near line 1",
+                seen_count=3,
+            ),
+            Finding(
+                source="semgrep",
+                rule_id="js.xss",
+                category="xss",
+                title="Cross-Site Scripting",
+                severity="medium",
+                scanner_confidence="medium",
+                cwe_id="CWE-79",
+                parameter=None,
+                evidence="res.send(req.query.name)",
+                seen_count=1,
+            ),
+            Finding(
+                source="owasp_zap",
+                rule_id="10038",
+                category="security_misconfiguration",
+                title="CSP Not Set",
+                severity="low",
+                scanner_confidence="low",
+                cwe_id=None,
+                parameter=None,
+                evidence=None,
+                seen_count=0,
+            ),
+            Finding(
+                source=None,
+                rule_id="edge.unknown",
+                category=None,
+                title="Unknown / Missing Fields",
+                severity=None,
+                scanner_confidence=None,
+                cwe_id=None,
+                parameter=None,
+                evidence="x" * 1200,
+                seen_count=25,
+            ),
+        ]
+
+    # 1. Empty list edge case
+    assert score_findings_batch([]) == {"scored": 0, "mode": "no_findings"}
+
+    # 2. Fallback rule-baseline parity (when no trained model exists)
+    prev_path = os.environ.get("ML_MODEL_PATH")
+    prev_meta = os.environ.get("ML_METADATA_PATH")
+    os.environ["ML_MODEL_PATH"] = str(tmp_path / "does_not_exist.joblib")
+    os.environ["ML_METADATA_PATH"] = str(tmp_path / "does_not_exist.json")
+    get_settings.cache_clear()
+    try:
+        fb_batch = _make_sample_findings()
+        res_fb = score_findings_batch(fb_batch)
+        assert res_fb == {"scored": len(fb_batch), "mode": "rule_baseline_fallback"}
+        for f in fb_batch:
+            exp_pred, exp_conf, exp_ver = rule_baseline_predict(f)
+            assert f.ml_prediction == exp_pred
+            assert f.ml_confidence == round(exp_conf, 4)
+            assert f.ml_model_version == exp_ver
+
+        # 3. Trained Pipeline (non-alphabetical class order check + single-item + multi-item batch parity)
+        rng = np.random.default_rng(7)
+        X_train = rng.random((60, 10))
+        y_train = np.array(["needs_manual_review", "likely_valid", "likely_false_positive"] * 20)
+        pipe = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("clf", RandomForestClassifier(n_estimators=25, random_state=42)),
+        ])
+        pipe.fit(X_train, y_train)
+        model_file = tmp_path / "parity_rf.joblib"
+        meta_file = tmp_path / "parity_rf_meta.json"
+        joblib.dump(pipe, model_file)
+        meta_file.write_text(json.dumps({"model_version": "rf-parity-test-v1"}), encoding="utf-8")
+
+        os.environ["ML_MODEL_PATH"] = str(model_file)
+        os.environ["ML_METADATA_PATH"] = str(meta_file)
+        get_settings.cache_clear()
+
+        # Single-item batch parity
+        one_single = _make_sample_findings()[:1]
+        one_batch = _make_sample_findings()[:1]
+        score_finding(one_single[0])
+        assert score_findings_batch(one_batch) == {"scored": 1, "mode": "random_forest"}
+        assert one_batch[0].ml_prediction == one_single[0].ml_prediction
+        assert one_batch[0].ml_confidence == one_single[0].ml_confidence
+        assert one_batch[0].ml_model_version == "rf-parity-test-v1"
+
+        # Multi-item batch parity (including edge cases with None fields and long evidence)
+        indiv_items = _make_sample_findings()
+        batch_items = _make_sample_findings()
+        indiv_results = [score_finding(f) for f in indiv_items]
+        batch_summary = score_findings_batch(batch_items)
+        assert batch_summary == {"scored": len(batch_items), "mode": "random_forest"}
+        for f_ind, r_ind, f_bat in zip(indiv_items, indiv_results, batch_items):
+            assert f_bat.ml_prediction == f_ind.ml_prediction == r_ind["prediction"]
+            assert f_bat.ml_confidence == f_ind.ml_confidence == r_ind["confidence"]
+            assert f_bat.ml_model_version == f_ind.ml_model_version == r_ind["model_version"]
+            assert f_bat.ml_prediction in {"likely_valid", "needs_manual_review", "likely_false_positive"}
+
+        # End-to-end API parity on DB findings with trained model loaded
+        login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        db = SessionLocal()
+        try:
+            db_findings = db.query(Finding).order_by(Finding.id.asc()).all()
+            expected_by_id = {f.id: score_finding(f) for f in db_findings}
+            db.rollback()
+        finally:
+            db.close()
+
+        r_api = client.post("/api/v1/ml/predict-all", headers=headers)
+        assert r_api.status_code == 200
+        assert r_api.json() == {"scored": len(expected_by_id), "mode": "random_forest"}
+        persisted = client.get("/api/v1/findings", headers=headers).json()
+        assert len(persisted) == len(expected_by_id)
+        for row in persisted:
+            exp = expected_by_id[row["id"]]
+            assert row["ml_prediction"] == exp["prediction"]
+            assert row["ml_confidence"] == exp["confidence"]
+            assert row["ml_model_version"] == exp["model_version"]
+    finally:
+        if prev_path is None:
+            os.environ.pop("ML_MODEL_PATH", None)
+        else:
+            os.environ["ML_MODEL_PATH"] = prev_path
+        if prev_meta is None:
+            os.environ.pop("ML_METADATA_PATH", None)
+        else:
+            os.environ["ML_METADATA_PATH"] = prev_meta
+        get_settings.cache_clear()

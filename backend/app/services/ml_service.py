@@ -115,3 +115,32 @@ def score_finding(finding: Finding) -> Dict[str, Any]:
         "mode": mode,
         "features": dict(zip(FEATURE_NAMES, features)),
     }
+
+
+def score_findings_batch(findings: List[Finding]) -> Dict[str, Any]:
+    """
+    Score multiple findings in a single vectorized sklearn batch call when a
+    trained model is loaded, preserving exact parity with score_finding().
+    Falls back cleanly to rule_baseline_predict() when no model is available.
+    """
+    if not findings:
+        return {"scored": 0, "mode": "no_findings"}
+
+    model, meta = load_model_bundle()
+    if model is not None:
+        X_batch = np.asarray([extract_features(f) for f in findings], dtype=float)
+        preds = model.predict(X_batch)
+        probas = model.predict_proba(X_batch)
+        version = str(meta.get("model_version", "rf-trained-v1"))
+        for i, finding in enumerate(findings):
+            finding.ml_prediction = str(preds[i])
+            finding.ml_confidence = round(float(np.max(probas[i])), 4)
+            finding.ml_model_version = version
+        return {"scored": len(findings), "mode": "random_forest"}
+
+    for finding in findings:
+        pred, conf, version = rule_baseline_predict(finding)
+        finding.ml_prediction = pred
+        finding.ml_confidence = round(conf, 4)
+        finding.ml_model_version = version
+    return {"scored": len(findings), "mode": "rule_baseline_fallback"}

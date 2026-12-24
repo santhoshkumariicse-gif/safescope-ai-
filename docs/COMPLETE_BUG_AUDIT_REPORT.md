@@ -1,6 +1,6 @@
 # SafeScope AI — Complete Codebase Bug Audit & Stabilization Report
 
-**Audit Date:** 2026-12-24  
+**Audit Date:** 2026-12-24 (Final Stabilization Pass)  
 **Recovery Tag:** `pre-bug-audit-bd68f64` (branch `main`, baseline commit `bd68f64`)  
 **Total Tracked Files Inspected:** `118` (backend, frontend, ML, Docker, Nginx, tests, docs, submission)  
 **Protected Research Files:** Unmodified (SHA-256 verified before and after audit — see `FINAL_SYSTEM_VERIFICATION_REPORT.md`).
@@ -14,9 +14,9 @@
 | **CRITICAL** | 0 | 0 | 0 |
 | **HIGH** | 6 | 6 | 0 |
 | **MEDIUM** | 7 | 7 | 0 |
-| **LOW** | 6 | 4 | 2 *(minor non-blocking)* |
+| **LOW** | 6 | 6 | 0 |
 | **INFORMATIONAL** | 2 | 0 | 2 *(documented future scope)* |
-| **Total** | **21** | **17** | **4** |
+| **Total** | **21** | **19** | **2** |
 
 ---
 
@@ -93,17 +93,17 @@
 
 ---
 
-### LOW Severity (4 Fixed, 2 Remaining)
+### LOW Severity (6 Fixed)
 
 14. **Fixed — `frontend/src/index.css`:** Wrapped `.cyber-*` classes in `@layer components` so Tailwind `pl-9`/`pl-10` padding works (fixes Login/Findings icon overlap).
 15. **Fixed — `frontend/src/pages/Overview.jsx` & `UI.jsx`:** Reduced Pie `outerRadius` (`88`→`72`) with short labels, darkened Bar hover cursor, and added `whitespace-nowrap` to `StatusBadge`.
 16. **Fixed — `frontend/src/pages/Login.jsx` & `AIAnalysis.jsx`:** Added `id`/`htmlFor`/`autoComplete` attributes; added `Same-app only` checkbox on Correlation trigger (default `true`).
 17. **Fixed — `backend/app/api/repositories.py` & `config.py`:** Enforced `http`/`https` URL scheme on repos; added `validate_production_secrets()` check when `APP_ENV=production`.
-18. **Remaining (LOW) — Form `id`/`htmlFor` attributes on secondary pages (`Repositories`, `Websites`, `Settings`, `Users`):** Non-blocking minor accessibility warning.
-19. **Remaining (LOW) — Unbatched `model.predict()` loop in `/ml/predict-all`:** Remaining `7.5s` for 499 findings can be cut to `<0.5s` by batching `X` into a single `model.predict(X_batch)` call.
+18. **Fixed — Form `id`/`htmlFor`/`name` accessibility attributes (`Repositories.jsx`, `Websites.jsx`, `Users.jsx`):** Added explicit `id`, `name`, and `htmlFor` associations on all Repository and Website registration form inputs/checkboxes/selects, and visually hidden `<label className="sr-only">` + `id`/`name` on each per-row role `<select>` in `Users.jsx`. Checked `Settings.jsx` — it contains only read-only profile/diagnostic display panels and no form inputs. Frontend rebuilt cleanly (`2100 modules transformed`, `0` errors).
+19. **Fixed — Vectorized batch prediction in `POST /api/v1/ml/predict-all` (`ml_service.py` & `analysis.py`):** Added `score_findings_batch()` performing a single `model.predict(X_batch)` and `model.predict_proba(X_batch)` call while preserving `rule_baseline_predict()` fallback and exact prediction/confidence/version semantics. Verified by `test_ml_batch_prediction_parity_and_edge_cases` (`16 passed` total) and live 499-finding production-model parity check (`COUNT=499 MISMATCHES=0`, distribution `{'likely_valid': 14, 'needs_manual_review': 341, 'likely_false_positive': 144}`). Live HTTP benchmark improved from `7,495.3 ms` cold / `7,727.4 ms` warm → **`144.3 ms` cold / `70.6 ms` warm_1 / `57.6 ms` warm_2** (in-process: `8,656.0 ms` → `23.3 ms`).
 
 ---
 
 ### INFORMATIONAL (2 Documented)
 20. **`ml/datasets/verified_findings.csv` & ML research limitations:** Preserved strictly untouched per policy (2-app dataset, `98.8%` label-proxy separability, Rule Baseline `11/12` > RF `8/12`, `PR-AUC = N/A`).
-21. **Frontend bundle chunk size warning (`745.96 kB` gzip `215.89 kB`):** Standard Recharts bundle size; optional `manualChunks` code-splitting recommended only if hosting on slow connections.
+21. **Frontend bundle chunk size warning (`746.70 kB` gzip `216.09 kB`):** Standard Recharts bundle size; optional `manualChunks` code-splitting recommended only if hosting on slow connections.

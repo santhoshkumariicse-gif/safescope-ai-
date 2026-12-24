@@ -68,7 +68,12 @@ export default function Users() {
                 <td className="py-3 px-4 text-white font-medium">{u.full_name}</td>
                 <td className="py-3 px-4 text-slate-300">{u.email}</td>
                 <td className="py-3 px-4">
+                  <label htmlFor={`user-role-${u.id}`} className="sr-only">
+                    Role for {u.email}
+                  </label>
                   <select
+                    id={`user-role-${u.id}`}
+                    name={`role-${u.id}`}
                     className="cyber-input py-1.5 w-36"
                     value={u.role}
                     onChange={(e) => changeRole(u.id, e.target.value)}

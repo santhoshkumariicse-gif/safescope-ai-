@@ -5,7 +5,7 @@ from app.core.deps import get_current_user, require_roles
 from app.models.models import CorrelatedFinding, Finding, User
 from app.schemas.schemas import CorrelatedFindingOut
 from app.services.correlation_engine import run_correlation
-from app.services.ml_service import load_model_bundle, score_finding
+from app.services.ml_service import load_model_bundle, score_findings_batch
 from app.services.shap_service import explain_finding, shap_is_available
 
 corr_router = APIRouter(prefix="/correlations", tags=["Evidence Correlation"])
@@ -45,15 +45,9 @@ def predict_all_findings(
     _: User = Depends(require_roles("admin", "analyst")),
 ):
     findings = db.query(Finding).all()
-    modes = set()
-    for f in findings:
-        res = score_finding(f)
-        modes.add(res["mode"])
+    result = score_findings_batch(findings)
     db.commit()
-    return {
-        "scored": len(findings),
-        "mode": ", ".join(sorted(modes)) if modes else "no_findings",
-    }
+    return result
 
 
 @ml_router.get("/explain/{finding_id}")

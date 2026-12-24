@@ -186,8 +186,10 @@ export default function Websites() {
       <Modal open={openModal} title="Register Authorized Website" onClose={() => setOpenModal(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Display Name</label>
+            <label htmlFor="website-name" className="block text-xs text-slate-300 mb-1">Display Name</label>
             <input
+              id="website-name"
+              name="name"
               required
               className="cyber-input"
               value={form.name}
@@ -196,8 +198,10 @@ export default function Websites() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Target URL</label>
+            <label htmlFor="website-url" className="block text-xs text-slate-300 mb-1">Target URL</label>
             <input
+              id="website-url"
+              name="url"
               required
               type="url"
               className="cyber-input"
@@ -207,8 +211,10 @@ export default function Websites() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Environment</label>
+            <label htmlFor="website-environment" className="block text-xs text-slate-300 mb-1">Environment</label>
             <select
+              id="website-environment"
+              name="environment"
               className="cyber-input"
               value={form.environment}
               onChange={(e) => setForm({ ...form, environment: e.target.value })}
@@ -218,8 +224,10 @@ export default function Websites() {
               <option value="production">Production (Passive Only)</option>
             </select>
           </div>
-          <label className="flex items-start gap-2.5 text-xs text-slate-300">
+          <label htmlFor="website-active-scan-approved" className="flex items-start gap-2.5 text-xs text-slate-300">
             <input
+              id="website-active-scan-approved"
+              name="active_scan_approved"
               type="checkbox"
               checked={form.active_scan_approved}
               onChange={(e) => setForm({ ...form, active_scan_approved: e.target.checked })}

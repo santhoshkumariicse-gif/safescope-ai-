@@ -203,8 +203,10 @@ export default function Repositories() {
       <Modal open={openModal} title="Register Authorized Repository" onClose={() => setOpenModal(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Repository Name</label>
+            <label htmlFor="repo-name" className="block text-xs text-slate-300 mb-1">Repository Name</label>
             <input
+              id="repo-name"
+              name="name"
               required
               className="cyber-input"
               value={form.name}
@@ -213,8 +215,10 @@ export default function Repositories() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">GitHub URL</label>
+            <label htmlFor="repo-github-url" className="block text-xs text-slate-300 mb-1">GitHub URL</label>
             <input
+              id="repo-github-url"
+              name="github_url"
               required
               type="url"
               className="cyber-input"
@@ -224,10 +228,12 @@ export default function Repositories() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">
+            <label htmlFor="repo-local-path" className="block text-xs text-slate-300 mb-1">
               Local Scan Path (optional, inside SEMGREP_ALLOWED_BASE_DIR)
             </label>
             <input
+              id="repo-local-path"
+              name="local_path"
               className="cyber-input"
               value={form.local_path}
               onChange={(e) => setForm({ ...form, local_path: e.target.value })}
@@ -235,15 +241,19 @@ export default function Repositories() {
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-300 mb-1">Default Branch</label>
+            <label htmlFor="repo-default-branch" className="block text-xs text-slate-300 mb-1">Default Branch</label>
             <input
+              id="repo-default-branch"
+              name="default_branch"
               className="cyber-input"
               value={form.default_branch}
               onChange={(e) => setForm({ ...form, default_branch: e.target.value })}
             />
           </div>
-          <label className="flex items-start gap-2.5 text-xs text-slate-300">
+          <label htmlFor="repo-is-authorized" className="flex items-start gap-2.5 text-xs text-slate-300">
             <input
+              id="repo-is-authorized"
+              name="is_authorized"
               type="checkbox"
               checked={form.is_authorized}
               onChange={(e) => setForm({ ...form, is_authorized: e.target.checked })}
