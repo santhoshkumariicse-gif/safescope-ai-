@@ -61,3 +61,9 @@ This file records what was verified after each phase and every real issue encoun
   - `score ≥ 0.45` (category+CWE): `12` pairs (`1` true same-endpoint match, `11` cross-endpoint/cross-app noise → `8.33%` precision).
   - `score ≥ 0.75` (+ route/file token overlap): **`1` exact match** (`SAST #7 routes/search.ts:23 ↔ DAST #499 /rest/products/search`, **`score=0.85`**, `100.0%` precision, kept `unverified`).
 - **Retrained `rf-real-v2` (499 real rows):** Held-out cross-app `GroupShuffleSplit` improved honestly from `macro F1 = 0.3684` → **`0.4000`** (`recall_macro 0.2917 → 0.3333`, `PR-AUC 0.3333` vs Rule Baseline `0.4783`). Generated live SHAP attribution for active SQLi `#499` (`likely_valid`, `conf=0.665`, top driver `is_high_risk_category +0.164`) and fresh PDF report `safescope_report_20261224_002345.pdf`.
+
+## Independent Research Evaluation Audit & Fixes (`RESEARCH_AUDIT_REPORT.md`)
+- Audited `verified_findings.csv` (`499` rows untouched), `train_model.py`, `correlation_engine.py`, `EVALUATION_PLAN.md`, and `IEEE_PAPER_DRAFT.md` — caught and documented **7 real metric/methodology issues** (silent `NR` exclusion, in-sample `E5` leakage, degenerate `PR-AUC=0.3333`, `98.8%` label-proxy separability, `10/12` cross-app correlation pairs, unit mixing, and non-standard `FPR` label).
+- Fixed `ml/train_model.py` to return `pr_auc_macro: null` (`N/A`) when any class has zero test support (archived pre-audit metadata at `ml/artifacts/safescope_rf_metadata_v2_pre_audit.json`).
+- Added optional `same_app_only: bool = False` scoping to `correlation_engine.py` and `POST /api/v1/correlations/run`, eliminating all `10` cross-app false pairs while preserving the unscoped ablation baseline.
+- Updated `docs/EVALUATION_PLAN.md` and `docs/IEEE_PAPER_DRAFT.md` with transparent Strict vs Known-Label precision, exact unit labels, held-out-only E5 comparison (`Rule Baseline 11/12 > RF 8/12`), and full disclosures.

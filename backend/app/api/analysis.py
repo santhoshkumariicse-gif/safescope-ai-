@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
@@ -22,10 +22,11 @@ def list_correlations(
 
 @corr_router.post("/run")
 def execute_correlation(
+    same_app_only: bool = Query(default=False, description="Skip cross-application SAST/DAST pairs"),
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("admin", "analyst")),
 ):
-    return run_correlation(db)
+    return run_correlation(db, same_app_only=same_app_only)
 
 
 @ml_router.get("/status")

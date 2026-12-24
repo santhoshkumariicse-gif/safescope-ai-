@@ -61,14 +61,38 @@ def compute_correlation(sast: Finding, dast: Finding) -> Tuple[float, List[str],
     return score, signals, rationale
 
 
-def run_correlation(db: Session, min_score: float = 0.45) -> Dict[str, Any]:
+def infer_app_key(finding: Finding) -> str | None:
+    """Best-effort application key for optional same-app correlation scoping."""
+    blob = f"{finding.file_path or ''} {finding.endpoint or ''}".lower()
+    if "juice-shop" in blob or "/rest/products/" in blob or "/rest/user/" in blob:
+        return "owasp_juice_shop"
+    if "webgoat" in blob:
+        return "owasp_webgoat"
+    if finding.repository_id is not None and finding.website_id is None:
+        return f"repo:{finding.repository_id}"
+    if finding.website_id is not None:
+        return f"site:{finding.website_id}"
+    return None
+
+
+def run_correlation(
+    db: Session,
+    min_score: float = 0.45,
+    same_app_only: bool = False,
+) -> Dict[str, Any]:
     sast_findings = db.query(Finding).filter(Finding.source == "semgrep").all()
     dast_findings = db.query(Finding).filter(Finding.source == "owasp_zap").all()
 
     created = 0
     evaluated = 0
+    skipped_cross_app = 0
     for s in sast_findings:
         for d in dast_findings:
+            if same_app_only:
+                sk, dk = infer_app_key(s), infer_app_key(d)
+                if sk and dk and sk != dk:
+                    skipped_cross_app += 1
+                    continue
             evaluated += 1
             score, signals, rationale = compute_correlation(s, d)
             if score < min_score:
@@ -101,4 +125,10 @@ def run_correlation(db: Session, min_score: float = 0.45) -> Dict[str, Any]:
                 created += 1
 
     db.commit()
-    return {"evaluated_pairs": evaluated, "created": created, "min_score": min_score}
+    return {
+        "evaluated_pairs": evaluated,
+        "skipped_cross_app": skipped_cross_app,
+        "same_app_only": same_app_only,
+        "created": created,
+        "min_score": min_score,
+    }

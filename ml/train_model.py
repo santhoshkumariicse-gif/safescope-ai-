@@ -46,14 +46,23 @@ def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray, y_proba=None, classe
         "recall_macro": round(float(recall_score(y_true, y_pred, average="macro", zero_division=0)), 4),
         "f1_macro": round(float(f1_score(y_true, y_pred, average="macro", zero_division=0)), 4),
         "pr_auc_macro": None,
+        "pr_auc_note": None,
     }
     if y_proba is not None and classes is not None and len(classes) >= 2:
         y_bin = label_binarize(y_true, classes=classes)
         if y_bin.shape[1] == y_proba.shape[1]:
-            metrics["pr_auc_macro"] = round(
-                float(average_precision_score(y_bin, y_proba, average="macro")),
-                4,
-            )
+            supports = y_bin.sum(axis=0)
+            if np.all(supports > 0):
+                metrics["pr_auc_macro"] = round(
+                    float(average_precision_score(y_bin, y_proba, average="macro")),
+                    4,
+                )
+            else:
+                missing_classes = [str(c) for c, s in zip(classes, supports) if s == 0]
+                metrics["pr_auc_note"] = (
+                    f"N/A: test split has 0 support for class(es) {missing_classes}; "
+                    "macro PR-AUC omitted to avoid degenerate zero-padded averaging."
+                )
     return metrics
 
 

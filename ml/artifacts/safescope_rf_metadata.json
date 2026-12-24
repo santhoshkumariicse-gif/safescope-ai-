@@ -1,6 +1,6 @@
 {
-  "model_version": "rf-real-v2",
-  "trained_at": "2026-12-24T00:21:34.485958+00:00",
+  "model_version": "rf-real-v2-audited",
+  "trained_at": "2026-12-24T03:22:41.340276+00:00",
   "dataset_source": "d:\\clg project\\ml\\datasets\\verified_findings.csv",
   "n_total": 499,
   "n_train": 487,
@@ -30,13 +30,15 @@
     "precision_macro": 0.5,
     "recall_macro": 0.3333,
     "f1_macro": 0.4,
-    "pr_auc_macro": 0.3333
+    "pr_auc_macro": null,
+    "pr_auc_note": "N/A: test split has 0 support for class(es) ['likely_false_positive', 'needs_manual_review']; macro PR-AUC omitted to avoid degenerate zero-padded averaging."
   },
   "rule_baseline_metrics": {
     "precision_macro": 0.5,
     "recall_macro": 0.4583,
     "f1_macro": 0.4783,
-    "pr_auc_macro": null
+    "pr_auc_macro": null,
+    "pr_auc_note": null
   },
   "classification_report": {
     "likely_valid": {

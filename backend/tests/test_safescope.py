@@ -321,6 +321,11 @@ def test_correlation_ml_shap_dashboard_and_pdf_report():
     assert r_grp.json()["root_cause_groups_count"] >= 1
     assert r_grp.json()["raw_findings_count"] >= r_grp.json()["root_cause_groups_count"]
 
+    # Same-app scoping option in correlation engine
+    r_corr_scoped = client.post("/api/v1/correlations/run?same_app_only=true", headers=headers)
+    assert r_corr_scoped.status_code == 200
+    assert r_corr_scoped.json()["same_app_only"] is True
+
     # PDF Report generation & download
     r_rep = client.post(
         "/api/v1/reports/generate",
