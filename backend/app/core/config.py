@@ -70,8 +70,17 @@ class Settings(BaseSettings):
         os.makedirs(self.SEMGREP_ALLOWED_BASE_DIR, exist_ok=True)
 
 
+    def validate_production_secrets(self) -> None:
+        if self.APP_ENV.lower() == "production":
+            if self.SECRET_KEY.startswith("dev-only-") or len(self.SECRET_KEY) < 24:
+                raise RuntimeError("SECRET_KEY must be set to a strong random value when APP_ENV=production.")
+            if self.GITHUB_WEBHOOK_SECRET.startswith("dev-webhook-"):
+                raise RuntimeError("GITHUB_WEBHOOK_SECRET must be overridden when APP_ENV=production.")
+
+
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
     s.ensure_dirs()
+    s.validate_production_secrets()
     return s

@@ -17,6 +17,16 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(Boolean(localStorage.getItem('safescope_token')));
 
   useEffect(() => {
+    const onUnauthorized = () => {
+      setToken(null);
+      setUser(null);
+      setDemoMode(false);
+    };
+    window.addEventListener('safescope:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('safescope:unauthorized', onUnauthorized);
+  }, []);
+
+  useEffect(() => {
     if (!token || demoMode) {
       setLoading(false);
       return;

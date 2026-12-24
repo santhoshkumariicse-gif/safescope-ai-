@@ -59,15 +59,32 @@ def rule_baseline_predict(finding: Finding) -> tuple[str, float, str]:
     return "needs_manual_review", 0.55, "rule-baseline-v1"
 
 
+_MODEL_CACHE: dict[str, Any] = {"key": None, "model": None, "meta": {}}
+
+
 def load_model_bundle() -> tuple[Optional[Any], Dict[str, Any]]:
     settings = get_settings()
     model_path = Path(settings.ML_MODEL_PATH)
     meta_path = Path(settings.ML_METADATA_PATH)
     if not model_path.exists():
+        _MODEL_CACHE["key"] = None
+        _MODEL_CACHE["model"] = None
+        _MODEL_CACHE["meta"] = {}
         return None, {}
     try:
+        cache_key = (
+            str(model_path.resolve()),
+            model_path.stat().st_mtime,
+            meta_path.stat().st_mtime if meta_path.exists() else None,
+        )
+        if _MODEL_CACHE["key"] == cache_key and _MODEL_CACHE["model"] is not None:
+            return _MODEL_CACHE["model"], _MODEL_CACHE["meta"]
+
         model = joblib.load(model_path)
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        _MODEL_CACHE["key"] = cache_key
+        _MODEL_CACHE["model"] = model
+        _MODEL_CACHE["meta"] = meta
         return model, meta
     except Exception:
         logger.exception("Failed to load ML model from %s", model_path)

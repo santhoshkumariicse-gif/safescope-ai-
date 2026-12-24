@@ -68,15 +68,17 @@ def normalize_semgrep_output(raw_json: Dict[str, Any], repository_id: int | None
         line_number = start.get("line")
         snippet = (extra.get("lines") or "").strip()[:1500]
         if snippet.lower() == "requires login" and file_path and line_number:
-            # Read actual snippet locally from the authorized file without Semgrep cloud login
+            # Read actual snippet locally only if path resides strictly inside SEMGREP_ALLOWED_BASE_DIR
             try:
-                p = Path(file_path)
+                base_dir = Path(get_settings().SEMGREP_ALLOWED_BASE_DIR).resolve()
+                p = Path(file_path).resolve()
+                p.relative_to(base_dir)
                 if p.exists() and p.is_file():
                     file_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
                     s_idx = max(0, int(line_number) - 1)
                     e_idx = min(len(file_lines), int(end.get("line") or line_number))
                     snippet = "\n".join(file_lines[s_idx:e_idx]).strip()[:1500]
-            except OSError:
+            except (OSError, ValueError):
                 snippet = ""
         if snippet.lower() == "requires login":
             snippet = ""
@@ -134,8 +136,13 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
         str(safe_dir),
     ]
     logger.info("Running Semgrep SAST scan in %s", safe_dir)
-    env = os.environ.copy()
-    env["SEMGREP_SEND_METRICS"] = "off"
+    # Minimal environment prevents leaking SECRET_KEY, DB creds, GitHub/ZAP tokens to scanner subprocess
+    safe_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in {"PATH", "HOME", "USER", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT"}
+    }
+    safe_env["SEMGREP_SEND_METRICS"] = "off"
 
     result = subprocess.run(
         cmd,
@@ -143,10 +150,13 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
         text=True,
         timeout=settings.SEMGREP_TIMEOUT_SECONDS,
         check=False,
-        env=env,
+        env=safe_env,
     )
     if result.returncode not in (0, 1):
         raise RuntimeError(f"Semgrep exited with code {result.returncode}: {result.stderr.strip()[:500]}")
 
-    raw_json = json.loads(result.stdout or '{"results": []}')
+    try:
+        raw_json = json.loads(result.stdout or '{"results": []}')
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Semgrep returned invalid JSON output: {exc}") from exc
     return normalize_semgrep_output(raw_json, repository_id=repository_id, scan_job_id=scan_job_id)

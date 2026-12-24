@@ -27,6 +27,13 @@ def update_user_role(
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
     old_role = target.role
+    if old_role == "admin" and payload.role != "admin":
+        active_admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).count()
+        if active_admins <= 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot demote the last active administrator account.",
+            )
     target.role = payload.role
     db.add(
         AuditLog(

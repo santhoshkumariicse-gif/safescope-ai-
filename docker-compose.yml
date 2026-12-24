@@ -96,6 +96,9 @@ services:
   webgoat:
     image: webgoat/webgoat
     profiles: ["security"]
+    # Upstream image's built-in HEALTHCHECK invokes missing `curl`; disable false unhealthy status
+    healthcheck:
+      disable: true
     ports:
       - "127.0.0.1:8081:8080"
 

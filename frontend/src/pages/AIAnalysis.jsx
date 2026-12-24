@@ -8,6 +8,7 @@ export default function AIAnalysis() {
   const { demoMode } = useAuth();
   const [modelStatus, setModelStatus] = useState(null);
   const [correlations, setCorrelations] = useState([]);
+  const [sameAppOnly, setSameAppOnly] = useState(true);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
@@ -34,8 +35,10 @@ export default function AIAnalysis() {
     setError('');
     setInfo('');
     try {
-      const res = await api.post('/correlations/run');
-      setInfo(`Correlation complete: ${res.data.created} new link(s) identified.`);
+      const res = await api.post(`/correlations/run?same_app_only=${sameAppOnly}`);
+      setInfo(
+        `Correlation complete (${sameAppOnly ? 'same-app scoped' : 'unscoped'}): ${res.data.created} new link(s), ${res.data.skipped_cross_app || 0} cross-app skipped.`
+      );
       load();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -64,7 +67,16 @@ export default function AIAnalysis() {
           </p>
         </div>
         {!demoMode && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 text-xs text-slate-300 mr-1">
+              <input
+                type="checkbox"
+                checked={sameAppOnly}
+                onChange={(e) => setSameAppOnly(e.target.checked)}
+                className="rounded border-slate-600"
+              />
+              Same-app only
+            </label>
             <button onClick={runCorrelation} className="cyber-btn-secondary">
               <Link2 className="w-4 h-4" />
               Run Correlation

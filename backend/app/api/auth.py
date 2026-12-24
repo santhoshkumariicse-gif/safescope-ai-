@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -11,7 +12,14 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.email == payload.email.lower()).first()
+    clean_name = payload.full_name.strip()
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Full name must contain at least 2 non-whitespace characters.",
+        )
+    clean_email = payload.email.lower().strip()
+    existing = db.query(User).filter(User.email == clean_email).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -21,16 +29,23 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     is_first_user = db.query(User).count() == 0
     role = "admin" if is_first_user else "analyst"
     user = User(
-        full_name=payload.full_name.strip(),
-        email=payload.email.lower().strip(),
+        full_name=clean_name,
+        email=clean_email,
         password_hash=hash_password(payload.password),
         role=role,
         is_active=True,
     )
     db.add(user)
-    db.flush()
-    db.add(AuditLog(user_id=user.id, action="register", resource="user", details=f"Role: {role}"))
-    db.commit()
+    try:
+        db.flush()
+        db.add(AuditLog(user_id=user.id, action="register", resource="user", details=f"Role: {role}"))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
     db.refresh(user)
 
     token = create_access_token(user.id, user.role)

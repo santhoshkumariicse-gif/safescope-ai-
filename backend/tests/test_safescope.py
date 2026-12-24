@@ -378,3 +378,131 @@ def test_shap_pipeline_unwrap_smoke_test(tmp_path):
         else:
             os.environ["ML_MODEL_PATH"] = prev_path
         get_settings.cache_clear()
+
+
+def test_regression_report_xml_escape_and_unique_filenames():
+    login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    r1 = client.post("/api/v1/reports/generate", headers=headers, json={"title": "Report <A & B> 'Test'"})
+    r2 = client.post("/api/v1/reports/generate", headers=headers, json={"title": "Report <A & B> 'Test'"})
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    assert r1.json()["file_name"] != r2.json()["file_name"]
+    dl = client.get(f"/api/v1/reports/{r1.json()['id']}/download", headers=headers)
+    assert dl.status_code == 200 and dl.content.startswith(b"%PDF")
+
+
+def test_regression_webhook_malformed_json_and_exact_repo_matching():
+    bad_json = b"{not valid json"
+    r1 = client.post(
+        "/api/v1/webhooks/github",
+        content=bad_json,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-bad-json-1",
+            "X-Hub-Signature-256": _sign(bad_json),
+        },
+    )
+    assert r1.status_code == 400
+
+    list_json = b"[]"
+    r2 = client.post(
+        "/api/v1/webhooks/github",
+        content=list_json,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-list-json-1",
+            "X-Hub-Signature-256": _sign(list_json),
+        },
+    )
+    assert r2.status_code == 400
+
+    # Ensure substring 'test-org/juice-shop' does NOT match registered 'test-org/juice-shop-test'
+    spoof = json.dumps({"repository": {"full_name": "test-org/juice-shop"}, "ref": "refs/heads/main"}).encode()
+    r3 = client.post(
+        "/api/v1/webhooks/github",
+        content=spoof,
+        headers={
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "deliv-spoof-slug-1",
+            "X-Hub-Signature-256": _sign(spoof),
+        },
+    )
+    assert r3.status_code == 200
+    assert r3.json()["status"] == "recorded_no_linked_repo"
+
+
+def test_regression_auth_whitespace_last_admin_and_repo_url_scheme():
+    # Whitespace-only full name rejected
+    r_ws = client.post(
+        "/api/v1/auth/register",
+        json={"full_name": "   ", "email": "ws@example.com", "password": "StrongPassword123"},
+    )
+    assert r_ws.status_code == 400
+
+    login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    admin_id = login.json()["user"]["id"]
+
+    # Last active admin cannot demote self
+    r_demote = client.patch(f"/api/v1/users/{admin_id}/role", headers=headers, json={"role": "viewer"})
+    assert r_demote.status_code == 400
+
+    # Invalid repository URL scheme rejected
+    r_url = client.post(
+        "/api/v1/repositories",
+        headers=headers,
+        json={"name": "bad-scheme", "github_url": "javascript:alert(1)", "is_authorized": True},
+    )
+    assert r_url.status_code == 400
+
+
+def test_regression_semgrep_snippet_blocks_path_traversal():
+    raw = {
+        "results": [
+            {
+                "check_id": "test.rule",
+                "path": "C:/Windows/System32/drivers/etc/hosts",
+                "start": {"line": 1},
+                "extra": {"message": "Test", "severity": "ERROR", "lines": "requires login", "metadata": {}},
+            }
+        ]
+    }
+    res = normalize_semgrep_output(raw, repository_id=1, scan_job_id=1)
+    assert len(res) == 1
+    assert res[0]["evidence"] is None
+
+
+def test_regression_production_secret_validation():
+    from app.core.config import Settings
+
+    s = Settings(_env_file=None, APP_ENV="production", SECRET_KEY="dev-only-change-me-safescope-local-secret-key-2026")
+    with pytest.raises(RuntimeError):
+        s.validate_production_secrets()
+
+
+def test_regression_report_download_blocks_outside_reports_dir():
+    from app.models.models import Report
+
+    db = SessionLocal()
+    try:
+        evil = Report(
+            title="Traversal Test",
+            file_name="evil.pdf",
+            file_path="C:/Windows/System32/drivers/etc/hosts",
+            findings_count=0,
+        )
+        db.add(evil)
+        db.commit()
+        db.refresh(evil)
+        evil_id = evil.id
+    finally:
+        db.close()
+
+    login = client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "StrongPassword123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    r = client.get(f"/api/v1/reports/{evil_id}/download", headers=headers)
+    assert r.status_code == 403

@@ -1,4 +1,7 @@
+import json
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -9,6 +12,14 @@ from app.services.event_manager import dispatch_sast_job
 from app.services.github_service import extract_github_event_details, verify_github_signature
 
 router = APIRouter(prefix="/webhooks", tags=["GitHub Webhooks"])
+
+
+def _extract_repo_slug(url: str) -> str:
+    """Return normalized 'owner/repo' slug from a GitHub URL for exact matching."""
+    path = urlparse(url.strip()).path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    return path.lower()
 
 
 @router.get("/events", response_model=list[GitHubEventOut])
@@ -47,14 +58,27 @@ async def receive_github_webhook(
     if duplicate:
         return {"status": "duplicate_ignored", "delivery_id": x_github_delivery}
 
-    payload = await request.json()
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON webhook payload.",
+        )
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook payload must be a JSON object.",
+        )
+
     details = extract_github_event_details(x_github_event, payload)
     repo_full_name = details["repository_full_name"]
+    target_slug = repo_full_name.strip("/").lower()
 
-    matched_repo = (
-        db.query(Repository)
-        .filter(Repository.github_url.contains(repo_full_name))
-        .first()
+    # Exact owner/repo match avoids substring spoofing (e.g. 'org/app' matching 'evil-org/app-fork')
+    matched_repo = next(
+        (r for r in db.query(Repository).all() if _extract_repo_slug(r.github_url) == target_slug),
+        None,
     )
 
     event = GitHubEvent(
@@ -70,7 +94,11 @@ async def receive_github_webhook(
         payload_summary={"action": payload.get("action"), "ref": payload.get("ref")},
     )
     db.add(event)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate_ignored", "delivery_id": x_github_delivery}
     db.refresh(event)
 
     triggered_job_id = None

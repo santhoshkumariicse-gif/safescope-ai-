@@ -24,6 +24,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem('safescope_token');
       localStorage.removeItem('safescope_user');
+      window.dispatchEvent(new Event('safescope:unauthorized'));
     }
     return Promise.reject(error);
   }

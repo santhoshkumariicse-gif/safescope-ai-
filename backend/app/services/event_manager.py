@@ -17,6 +17,7 @@ def _finalize_post_scan(db: Session) -> None:
     try:
         run_correlation(db)
     except Exception:
+        db.rollback()
         logger.exception("Post-scan correlation failed")
     try:
         from app.models.models import Finding
@@ -25,6 +26,7 @@ def _finalize_post_scan(db: Session) -> None:
             score_finding(f)
         db.commit()
     except Exception:
+        db.rollback()
         logger.exception("Post-scan ML scoring failed")
 
 
@@ -60,17 +62,19 @@ def execute_sast_job(db: Session, scan_job_id: int) -> ScanJob:
     except Exception as exc:
         db.rollback()
         job = db.get(ScanJob, scan_job_id)
-        repo = db.get(Repository, job.repository_id)
-        job.status = "failed"
-        job.error_message = str(exc)[:1000]
-        if repo:
-            repo.last_scan_status = "failed"
+        if job:
+            repo = db.get(Repository, job.repository_id) if job.repository_id else None
+            job.status = "failed"
+            job.error_message = str(exc)[:1000]
+            if repo:
+                repo.last_scan_status = "failed"
     finally:
-        end_time = datetime.now(timezone.utc)
-        job.completed_at = end_time
-        job.duration_seconds = round((end_time - start_time).total_seconds(), 3)
-        db.commit()
-        db.refresh(job)
+        if job:
+            end_time = datetime.now(timezone.utc)
+            job.completed_at = end_time
+            job.duration_seconds = round((end_time - start_time).total_seconds(), 3)
+            db.commit()
+            db.refresh(job)
     return job
 
 
@@ -107,17 +111,19 @@ def execute_dast_job(db: Session, scan_job_id: int, mode: str = "passive") -> Sc
     except Exception as exc:
         db.rollback()
         job = db.get(ScanJob, scan_job_id)
-        site = db.get(Website, job.website_id)
-        job.status = "failed"
-        job.error_message = str(exc)[:1000]
-        if site:
-            site.last_scan_status = "failed"
+        if job:
+            site = db.get(Website, job.website_id) if job.website_id else None
+            job.status = "failed"
+            job.error_message = str(exc)[:1000]
+            if site:
+                site.last_scan_status = "failed"
     finally:
-        end_time = datetime.now(timezone.utc)
-        job.completed_at = end_time
-        job.duration_seconds = round((end_time - start_time).total_seconds(), 3)
-        db.commit()
-        db.refresh(job)
+        if job:
+            end_time = datetime.now(timezone.utc)
+            job.completed_at = end_time
+            job.duration_seconds = round((end_time - start_time).total_seconds(), 3)
+            db.commit()
+            db.refresh(job)
     return job
 
 

@@ -1,3 +1,4 @@
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -26,6 +27,12 @@ def create_repository(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Explicit authorization confirmation is required before adding a repository.",
+        )
+    parsed_url = urlparse(payload.github_url.strip())
+    if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Repository URL must be a valid http or https URL.",
         )
     repo = Repository(
         name=payload.name.strip(),
