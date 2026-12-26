@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from app.core.rate_limit import enforce_rate_limit
 from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -114,6 +115,8 @@ def dashboard_overview(
 
 @report_router.get("", response_model=list[ReportOut])
 def list_reports(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -121,6 +124,8 @@ def list_reports(
         db.query(Report)
         .filter(Report.organization_id == current_user.organization_id)
         .order_by(Report.created_at.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
@@ -128,9 +133,17 @@ def list_reports(
 @report_router.post("/generate", response_model=ReportOut)
 def create_report(
     payload: ReportCreateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
+    enforce_rate_limit(
+        request,
+        "report_generate",
+        get_settings().REPORT_RATE_LIMIT_PER_MINUTE,
+        60,
+        organization_id=current_user.organization_id,
+    )
     return generate_pdf_report(
         db,
         title=payload.title.strip(),

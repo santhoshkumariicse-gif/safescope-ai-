@@ -61,10 +61,16 @@ def _finalize_post_scan(db: Session, organization_id: int | None = None) -> None
         logger.exception("Post-scan ML scoring failed")
 
 
-def execute_sast_job(db: Session, scan_job_id: int) -> ScanJob:
+def execute_sast_job(
+    db: Session,
+    scan_job_id: int,
+    expected_repository_id: int | None = None,
+) -> ScanJob:
     job = db.get(ScanJob, scan_job_id)
     if not job or not job.repository_id:
         raise ValueError("Invalid SAST scan job.")
+    if expected_repository_id is not None and int(job.repository_id) != int(expected_repository_id):
+        raise PermissionError("Scan job repository does not match expected repository ID.")
     if job.cancel_requested:
         job.status = "cancelled"
         job.completed_at = datetime.now(timezone.utc)
@@ -77,6 +83,13 @@ def execute_sast_job(db: Session, scan_job_id: int) -> ScanJob:
         raise ValueError("Repository not found.")
 
     org_id = job.organization_id or repo.organization_id
+    if not repo.is_active:
+        raise PermissionError("Repository is inactive and cannot be scanned.")
+    if not repo.is_authorized:
+        raise PermissionError("Repository is not marked as authorized for scanning.")
+    if repo.organization_id != org_id:
+        raise PermissionError("Repository does not belong to the scan job organization.")
+
     start_time = datetime.now(timezone.utc)
     job.status = "running"
     job.started_at = start_time
@@ -85,8 +98,6 @@ def execute_sast_job(db: Session, scan_job_id: int) -> ScanJob:
 
     temp_clone_dir = None
     try:
-        if not repo.is_authorized:
-            raise PermissionError("Repository is not marked as authorized for scanning.")
         scan_path = repo.local_path
         if not scan_path:
             if get_settings().GIT_AUTO_CLONE_ENABLED:
@@ -94,14 +105,20 @@ def execute_sast_job(db: Session, scan_job_id: int) -> ScanJob:
                     repo.github_url,
                     branch=job.branch or repo.default_branch,
                     commit_sha=job.commit_sha,
+                    organization_id=org_id,
                 )
                 scan_path = str(temp_clone_dir)
             else:
                 raise RuntimeError(
                     "Repository has no local_path configured. Clone the authorized repo inside "
-                    "SEMGREP_ALLOWED_BASE_DIR and set local_path (or enable GIT_AUTO_CLONE_ENABLED=true)."
+                    "SEMGREP_ALLOWED_BASE_DIR/org_<id> and set local_path (or enable GIT_AUTO_CLONE_ENABLED=true)."
                 )
-        normalized = run_semgrep_scan(scan_path, repository_id=repo.id, scan_job_id=job.id)
+        normalized = run_semgrep_scan(
+            scan_path,
+            repository_id=repo.id,
+            scan_job_id=job.id,
+            organization_id=org_id,
+        )
         db.refresh(job)
         if job.cancel_requested:
             job.status = "cancelled"
@@ -155,6 +172,8 @@ def execute_dast_job(db: Session, scan_job_id: int, mode: str = "passive") -> Sc
         raise ValueError("Website not found.")
 
     org_id = job.organization_id or site.organization_id
+    if not site.is_active:
+        raise PermissionError("Website is inactive and cannot be scanned.")
     start_time = datetime.now(timezone.utc)
     job.status = "running"
     job.started_at = start_time
@@ -250,14 +269,15 @@ def dispatch_sast_job(
     db.refresh(job)
 
     if settings.USE_CELERY_WORKERS:
+        from app.core.request_context import get_request_id
         from app.services.celery_app import run_sast_job_task
-        task = run_sast_job_task.delay(job.id)
+        task = run_sast_job_task.delay(job.id, repo.organization_id, get_request_id(), repo.id)
         job.celery_task_id = task.id
         db.commit()
         db.refresh(job)
         return job
 
-    return execute_sast_job(db, job.id)
+    return execute_sast_job(db, job.id, expected_repository_id=repo.id)
 
 
 def dispatch_dast_job(
@@ -290,8 +310,9 @@ def dispatch_dast_job(
     db.refresh(job)
 
     if settings.USE_CELERY_WORKERS:
+        from app.core.request_context import get_request_id
         from app.services.celery_app import run_dast_job_task
-        task = run_dast_job_task.delay(job.id, mode)
+        task = run_dast_job_task.delay(job.id, mode, site.organization_id, get_request_id())
         job.celery_task_id = task.id
         db.commit()
         db.refresh(job)

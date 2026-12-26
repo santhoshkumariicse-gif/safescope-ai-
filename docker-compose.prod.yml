@@ -1,0 +1,128 @@
+# Production hardening override for SafeScope AI v2.0
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml config
+# NOTE: Provide strong random secrets in `.env` (APP_ENV=production, COOKIE_SECURE=true, ENABLE_HSTS=true).
+
+services:
+  postgres:
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 200
+    networks:
+      - data_net
+
+  redis:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /data:uid=999,gid=1000,mode=0750
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 100
+    networks:
+      - data_net
+
+  backend:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+      - /app/reports_output:rw,noexec,nosuid,uid=10001,gid=10001,size=256m
+      - /app/data:rw,noexec,nosuid,uid=10001,gid=10001,size=64m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 200
+    environment:
+      APP_ENV: production
+      COOKIE_SECURE: "true"
+      ENABLE_API_DOCS: "false"
+      ENABLE_HSTS: "true"
+      LOG_FORMAT: json
+      RATE_LIMIT_BACKEND: redis
+      RATE_LIMIT_FAIL_CLOSED_AUTH: "true"
+      AUTO_INIT_DB: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - data_net
+      - edge_net
+
+  worker:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+      - /app/data:rw,noexec,nosuid,uid=10001,gid=10001,size=64m
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 256
+    environment:
+      APP_ENV: production
+      LOG_FORMAT: json
+      AUTO_INIT_DB: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.services.celery_app.celery_app inspect ping --timeout 5 | grep -q pong"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+    networks:
+      - data_net
+
+  frontend:
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - edge_net
+
+  migrate:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data_net
+
+networks:
+  data_net:
+    internal: true
+  edge_net:
+    driver: bridge

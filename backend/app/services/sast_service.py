@@ -16,31 +16,69 @@ from app.utils.normalizers import (
 logger = logging.getLogger(__name__)
 
 
-def resolve_safe_repo_path(local_path: str) -> Path:
-    """
-    Restrict SAST scans to directories inside SEMGREP_ALLOWED_BASE_DIR
-    to prevent arbitrary filesystem scanning / path traversal.
-    """
+def get_org_workspace_dir(organization_id: int | None) -> Path:
+    """Return canonical per-organization workspace root directory."""
     settings = get_settings()
-    base_dir = Path(settings.SEMGREP_ALLOWED_BASE_DIR).resolve()
+    base_dir = Path(os.path.realpath(settings.SEMGREP_ALLOWED_BASE_DIR))
+    if organization_id is None:
+        return base_dir
+    org_dir = Path(os.path.realpath(base_dir / f"org_{int(organization_id)}"))
+    try:
+        org_dir.relative_to(base_dir)
+    except ValueError:
+        raise ValueError("Invalid organization workspace root.")
+    return org_dir
+
+
+def _assert_no_symlink_escape(target_dir: Path, allowed_root: Path) -> None:
+    """Walk target_dir without following symlinks and reject any symlink resolving outside allowed_root."""
+    root_real = Path(os.path.realpath(allowed_root))
+    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
+        for entry in list(dirnames) + list(filenames):
+            entry_path = Path(dirpath) / entry
+            if entry_path.is_symlink():
+                real_target = Path(os.path.realpath(entry_path))
+                try:
+                    real_target.relative_to(root_real)
+                except ValueError:
+                    raise ValueError(
+                        f"Symlink escape rejected: '{entry_path.name}' points outside allowed workspace root."
+                    )
+
+
+def resolve_safe_repo_path(local_path: str, organization_id: int | None = None) -> Path:
+    """
+    Restrict SAST scans to real directories strictly inside the organization's
+    workspace root (SEMGREP_ALLOWED_BASE_DIR/org_<id>) to prevent cross-tenant
+    source reads, path traversal, and symlink escapes.
+    """
+    if not local_path or not str(local_path).strip():
+        raise ValueError("Repository local_path must not be empty.")
+    allowed_root = get_org_workspace_dir(organization_id)
     candidate = Path(local_path)
-    if not candidate.is_absolute():
-        resolved = (Path.cwd() / candidate).resolve()
-    else:
-        resolved = candidate.resolve()
+    if candidate.is_symlink():
+        raise ValueError(f"Repository path '{local_path}' must not be a symlink.")
+    raw_target = candidate if candidate.is_absolute() else (Path.cwd() / candidate)
+    resolved = Path(os.path.realpath(raw_target))
 
     try:
-        resolved.relative_to(base_dir)
+        resolved.relative_to(allowed_root)
     except ValueError:
         raise ValueError(
-            f"Repository path '{local_path}' must reside inside allowed workspace directory '{base_dir}'."
+            f"Repository path '{local_path}' must reside inside allowed organization workspace '{allowed_root}'."
         )
     if not resolved.exists() or not resolved.is_dir():
         raise ValueError(f"Repository path '{local_path}' does not exist or is not a directory.")
+    _assert_no_symlink_escape(resolved, allowed_root)
     return resolved
 
 
-def normalize_semgrep_output(raw_json: Dict[str, Any], repository_id: int | None, scan_job_id: int | None) -> List[Dict[str, Any]]:
+def normalize_semgrep_output(
+    raw_json: Dict[str, Any],
+    repository_id: int | None,
+    scan_job_id: int | None,
+    organization_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Normalize Semgrep JSON output into SafeScope AI Finding dictionaries.
     Does NOT mark alerts as confirmed vulnerabilities.
@@ -68,12 +106,12 @@ def normalize_semgrep_output(raw_json: Dict[str, Any], repository_id: int | None
         line_number = start.get("line")
         snippet = (extra.get("lines") or "").strip()[:1500]
         if snippet.lower() == "requires login" and file_path and line_number:
-            # Read actual snippet locally only if path resides strictly inside SEMGREP_ALLOWED_BASE_DIR
+            # Read actual snippet locally only if path resides strictly inside org workspace root
             try:
-                base_dir = Path(get_settings().SEMGREP_ALLOWED_BASE_DIR).resolve()
-                p = Path(file_path).resolve()
-                p.relative_to(base_dir)
-                if p.exists() and p.is_file():
+                allowed_root = get_org_workspace_dir(organization_id)
+                p = Path(os.path.realpath(file_path))
+                p.relative_to(allowed_root)
+                if p.exists() and p.is_file() and not Path(file_path).is_symlink():
                     file_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
                     s_idx = max(0, int(line_number) - 1)
                     e_idx = min(len(file_lines), int(end.get("line") or line_number))
@@ -114,25 +152,32 @@ import tempfile
 from urllib.parse import urlparse
 
 
-def clone_repo_temporarily(github_url: str, branch: str | None = None, commit_sha: str | None = None) -> Path:
+def clone_repo_temporarily(
+    github_url: str,
+    branch: str | None = None,
+    commit_sha: str | None = None,
+    organization_id: int | None = None,
+) -> Path:
     """
     Safely clone an authorized remote Git repository into a temporary directory
-    inside SEMGREP_ALLOWED_BASE_DIR without exposing application secrets.
+    inside the organization's isolated workspace root without exposing secrets
+    or allowing file:// protocols, symlinks, submodules, or git hooks.
     Caller must delete the returned directory after scanning.
     """
-    settings = get_settings()
     parsed = urlparse(github_url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError("Only http/https repository URLs may be cloned.")
     if parsed.username or parsed.password:
         raise ValueError("Embedded credentials in clone URLs are forbidden.")
+    if branch and (branch.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/\-]+", branch)):
+        raise ValueError("Invalid branch name.")
     git_bin = shutil.which("git")
     if not git_bin:
         raise RuntimeError("Git binary is not installed in this runtime environment.")
 
-    base_dir = Path(settings.SEMGREP_ALLOWED_BASE_DIR).resolve()
-    base_dir.mkdir(parents=True, exist_ok=True)
-    temp_dir = Path(tempfile.mkdtemp(prefix="gh_clone_", dir=str(base_dir)))
+    org_dir = get_org_workspace_dir(organization_id)
+    org_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp_dir = Path(tempfile.mkdtemp(prefix="gh_clone_", dir=str(org_dir)))
     safe_env = {
         k: v
         for k, v in os.environ.items()
@@ -140,10 +185,18 @@ def clone_repo_temporarily(github_url: str, branch: str | None = None, commit_sh
     }
     safe_env["GIT_TERMINAL_PROMPT"] = "0"
     clone_url = github_url.strip()
-    clone_cmd = [git_bin, "clone", "--depth", "1"]
+    clone_cmd = [
+        git_bin,
+        "-c", "protocol.file.allow=never",
+        "-c", "core.symlinks=false",
+        "-c", "core.hooksPath=/dev/null",
+        "clone",
+        "--depth", "1",
+        "--no-recurse-submodules",
+    ]
     if branch:
         clone_cmd.extend(["--branch", branch])
-    clone_cmd.extend([clone_url, str(temp_dir)])
+    clone_cmd.extend(["--", clone_url, str(temp_dir)])
     try:
         res = subprocess.run(
             clone_cmd,
@@ -157,7 +210,13 @@ def clone_repo_temporarily(github_url: str, branch: str | None = None, commit_sh
             raise RuntimeError(f"git clone failed (exit {res.returncode}): {res.stderr.strip()[:400]}")
         if commit_sha and re.fullmatch(r"[0-9a-fA-F]{7,40}", commit_sha):
             chk = subprocess.run(
-                [git_bin, "-C", str(temp_dir), "checkout", "--detach", commit_sha],
+                [
+                    git_bin,
+                    "-c", "core.symlinks=false",
+                    "-c", "core.hooksPath=/dev/null",
+                    "-C", str(temp_dir),
+                    "checkout", "--detach", commit_sha,
+                ],
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -166,13 +225,19 @@ def clone_repo_temporarily(github_url: str, branch: str | None = None, commit_sh
             )
             if chk.returncode != 0:
                 logger.warning("Could not detach HEAD to %s; scanning default branch head.", commit_sha)
+        _assert_no_symlink_escape(temp_dir, org_dir)
         return temp_dir
     except Exception:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
 
 
-def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: int | None) -> List[Dict[str, Any]]:
+def run_semgrep_scan(
+    local_path: str,
+    repository_id: int | None,
+    scan_job_id: int | None,
+    organization_id: int | None = None,
+) -> List[Dict[str, Any]]:
     """
     Execute Semgrep Community Edition in an isolated subprocess without shell=True.
     Raises RuntimeError clearly if Semgrep is not installed or times out.
@@ -181,7 +246,7 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
     if not settings.SEMGREP_ENABLED:
         raise RuntimeError("Semgrep scanning is disabled via SEMGREP_ENABLED=false.")
 
-    safe_dir = resolve_safe_repo_path(local_path)
+    safe_dir = resolve_safe_repo_path(local_path, organization_id=organization_id)
     semgrep_bin = shutil.which("semgrep")
     if not semgrep_bin:
         raise RuntimeError(
@@ -224,4 +289,9 @@ def run_semgrep_scan(local_path: str, repository_id: int | None, scan_job_id: in
         raw_json = json.loads(result.stdout or '{"results": []}')
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"Semgrep returned invalid JSON output: {exc}") from exc
-    return normalize_semgrep_output(raw_json, repository_id=repository_id, scan_job_id=scan_job_id)
+    return normalize_semgrep_output(
+        raw_json,
+        repository_id=repository_id,
+        scan_job_id=scan_job_id,
+        organization_id=organization_id,
+    )

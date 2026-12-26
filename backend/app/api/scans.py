@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -14,6 +14,8 @@ router = APIRouter(prefix="/scans", tags=["Security Scans"])
 
 @router.get("", response_model=list[ScanJobOut])
 def list_scans(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -21,6 +23,8 @@ def list_scans(
         db.query(ScanJob)
         .filter(ScanJob.organization_id == current_user.organization_id)
         .order_by(ScanJob.created_at.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
@@ -48,7 +52,13 @@ def trigger_sast_scan(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
-    enforce_rate_limit(request, "scan_trigger", get_settings().SCAN_RATE_LIMIT_PER_MINUTE, 60)
+    enforce_rate_limit(
+        request,
+        "scan_trigger",
+        get_settings().SCAN_RATE_LIMIT_PER_MINUTE,
+        60,
+        organization_id=current_user.organization_id,
+    )
     repo = (
         db.query(Repository)
         .filter(Repository.id == repo_id, Repository.organization_id == current_user.organization_id)
@@ -70,7 +80,13 @@ def trigger_dast_scan(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
-    enforce_rate_limit(request, "scan_trigger", get_settings().SCAN_RATE_LIMIT_PER_MINUTE, 60)
+    enforce_rate_limit(
+        request,
+        "scan_trigger",
+        get_settings().SCAN_RATE_LIMIT_PER_MINUTE,
+        60,
+        organization_id=current_user.organization_id,
+    )
     site = (
         db.query(Website)
         .filter(Website.id == website_id, Website.organization_id == current_user.organization_id)

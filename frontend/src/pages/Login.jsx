@@ -6,10 +6,12 @@ import { extractErrorMessage } from '../api/client';
 import { ErrorBanner } from '../components/UI';
 
 export default function Login() {
-  const { login, enterDemoMode } = useAuth();
+  const { login, verifyMfa, enterDemoMode } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaChallenge, setMfaChallenge] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,10 +20,28 @@ export default function Login() {
     setError('');
     setSubmitting(true);
     try {
-      await login(email, password);
+      const result = await login(email, password);
+      if (result?.mfa_required) {
+        setMfaChallenge(result.mfa_challenge_token);
+        return;
+      }
       navigate('/');
     } catch (err) {
       setError(extractErrorMessage(err, 'Login failed. Verify backend is running on port 8000.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleMfaSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await verifyMfa(mfaChallenge, mfaCode);
+      navigate('/');
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Invalid or expired MFA code.'));
     } finally {
       setSubmitting(false);
     }
@@ -47,6 +67,40 @@ export default function Login() {
 
         <ErrorBanner message={error} onDismiss={() => setError('')} />
 
+        {mfaChallenge ? (
+          <form onSubmit={handleMfaSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="login-mfa-code" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Authenticator TOTP Code or Recovery Code
+              </label>
+              <input
+                id="login-mfa-code"
+                name="mfa_code"
+                type="text"
+                autoComplete="one-time-code"
+                required
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="123456 or XXXX-XXXX"
+                className="cyber-input font-mono text-center tracking-widest"
+              />
+            </div>
+            <button type="submit" disabled={submitting} className="w-full cyber-btn-primary py-2.5">
+              {submitting ? 'Verifying...' : 'Verify MFA Code'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMfaChallenge('');
+                setMfaCode('');
+                setError('');
+              }}
+              className="w-full cyber-btn-secondary py-2"
+            >
+              Back to Sign In
+            </button>
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="login-email" className="block text-xs font-medium text-slate-300 mb-1.5">Email Address</label>
@@ -88,6 +142,7 @@ export default function Login() {
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+        )}
 
         <div className="mt-5 pt-5 border-t border-cyber-border space-y-3">
           <button onClick={handleDemo} className="w-full cyber-btn-secondary py-2.5">

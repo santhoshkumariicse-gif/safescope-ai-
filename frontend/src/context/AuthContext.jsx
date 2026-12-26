@@ -1,24 +1,29 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import api from '../api/client';
+import api, { readCookie, refreshAccessToken, setAccessToken } from '../api/client';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('safescope_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [token, setToken] = useState(() => localStorage.getItem('safescope_token'));
+  const [user, setUser] = useState(null);
+  const [token, setTokenState] = useState(null);
   const [demoMode, setDemoMode] = useState(() => localStorage.getItem('safescope_demo') === 'true');
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem('safescope_token')));
+  const [loading, setLoading] = useState(true);
+
+  const applySession = (accessToken, userData) => {
+    setAccessToken(accessToken);
+    setTokenState(accessToken);
+    setUser(userData);
+    setDemoMode(false);
+    localStorage.setItem('safescope_demo', 'false');
+    // Remove any legacy token previously saved in localStorage
+    localStorage.removeItem('safescope_token');
+    localStorage.removeItem('safescope_user');
+  };
 
   useEffect(() => {
     const onUnauthorized = () => {
-      setToken(null);
+      setAccessToken(null);
+      setTokenState(null);
       setUser(null);
       setDemoMode(false);
     };
@@ -27,23 +32,32 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (!token || demoMode) {
+    localStorage.removeItem('safescope_token');
+    if (demoMode) {
+      setUser({
+        id: 0,
+        full_name: 'Demo Preview Analyst (NOT REAL DATA)',
+        email: 'demo@safescope.local',
+        role: 'analyst',
+        is_active: true,
+      });
+      setLoading(false);
+      return;
+    }
+    if (!readCookie('safescope_csrf')) {
       setLoading(false);
       return;
     }
     let active = true;
-    api
-      .get('/auth/me')
-      .then((res) => {
+    refreshAccessToken()
+      .then((data) => {
         if (!active) return;
-        setUser(res.data);
-        localStorage.setItem('safescope_user', JSON.stringify(res.data));
+        applySession(data.access_token, data.user);
       })
       .catch(() => {
         if (!active) return;
-        localStorage.removeItem('safescope_token');
-        localStorage.removeItem('safescope_user');
-        setToken(null);
+        setAccessToken(null);
+        setTokenState(null);
         setUser(null);
       })
       .finally(() => {
@@ -52,37 +66,49 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [token, demoMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
-    const { access_token, user: userData } = res.data;
-    localStorage.setItem('safescope_token', access_token);
-    localStorage.setItem('safescope_user', JSON.stringify(userData));
-    localStorage.setItem('safescope_demo', 'false');
-    setDemoMode(false);
-    setToken(access_token);
-    setUser(userData);
-    return userData;
+    if (res.data?.mfa_required) {
+      return {
+        mfa_required: true,
+        mfa_challenge_token: res.data.mfa_challenge_token,
+      };
+    }
+    applySession(res.data.access_token, res.data.user);
+    return { mfa_required: false, user: res.data.user };
   };
 
-  const register = async (fullName, email, password) => {
-    const res = await api.post('/auth/register', {
+  const verifyMfa = async (challengeToken, code) => {
+    const res = await api.post('/auth/mfa/verify', {
+      mfa_challenge_token: challengeToken,
+      code,
+    });
+    applySession(res.data.access_token, res.data.user);
+    return res.data.user;
+  };
+
+  const register = async (fullName, email, password, { organizationName = '', inviteToken = '' } = {}) => {
+    const body = {
       full_name: fullName,
       email,
       password,
-    });
-    const { access_token, user: userData } = res.data;
-    localStorage.setItem('safescope_token', access_token);
-    localStorage.setItem('safescope_user', JSON.stringify(userData));
-    localStorage.setItem('safescope_demo', 'false');
-    setDemoMode(false);
-    setToken(access_token);
-    setUser(userData);
-    return userData;
+    };
+    if (inviteToken.trim()) {
+      body.invite_token = inviteToken.trim();
+    } else if (organizationName.trim()) {
+      body.organization_name = organizationName.trim();
+    }
+    const res = await api.post('/auth/register', body);
+    applySession(res.data.access_token, res.data.user);
+    return res.data.user;
   };
 
   const enterDemoMode = () => {
+    setAccessToken(null);
+    setTokenState(null);
     const demoUser = {
       id: 0,
       full_name: 'Demo Preview Analyst (NOT REAL DATA)',
@@ -103,10 +129,11 @@ export function AuthProvider({ children }) {
     } catch {
       // Clear local session even if server is unreachable or token already expired
     }
+    setAccessToken(null);
     localStorage.removeItem('safescope_token');
     localStorage.removeItem('safescope_user');
     localStorage.removeItem('safescope_demo');
-    setToken(null);
+    setTokenState(null);
     setUser(null);
     setDemoMode(false);
   };
@@ -120,7 +147,9 @@ export function AuthProvider({ children }) {
         loading,
         isAuthenticated: Boolean(user && (token || demoMode)),
         login,
+        verifyMfa,
         register,
+        applySession,
         enterDemoMode,
         logout,
       }}

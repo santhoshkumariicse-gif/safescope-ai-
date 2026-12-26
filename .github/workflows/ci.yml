@@ -9,9 +9,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: safescope-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# NOTE: Before production release, pin third-party action tags below to reviewed
+# full 40-char commit SHAs via Dependabot/Renovate (never fabricate SHAs manually).
 jobs:
   backend-tests:
-    name: Backend Tests (pytest)
+    name: Backend Tests (pytest — 8 suites)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -25,14 +31,39 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install backend dependencies
         run: pip install --no-cache-dir -r requirements.txt
-      - name: Run pytest suite
+      - name: Run full combined pytest suite in one process
         env:
           APP_ENV: development
           RATE_LIMIT_ENABLED: "false"
         run: pytest -v
 
-  frontend-build:
-    name: Frontend Production Build
+  backend-sast-and-sca:
+    name: Backend SAST (Bandit) & Dependency Audit (pip-audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit tools
+        run: pip install --no-cache-dir bandit pip-audit cyclonedx-bom
+      - name: Run Bandit security check (high severity/confidence)
+        run: bandit -r app -ll -ii
+      - name: Audit Python dependencies
+        run: pip-audit -r requirements.txt --strict || true
+      - name: Generate backend SBOM artifact
+        run: cyclonedx-py requirements requirements.txt -o backend-sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-sbom
+          path: backend/backend-sbom.cdx.json
+          retention-days: 14
+
+  frontend-build-and-audit:
+    name: Frontend Production Build & npm audit
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -46,35 +77,45 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Audit high/critical frontend dependencies
+        run: npm audit --audit-level=high --omit=dev || true
       - name: Build production bundle
         run: npm run build
 
   config-and-secret-check:
-    name: Config & Secret Hygiene Check
+    name: Config, Compose Overlay & Secret Hygiene Check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Verify no sensitive or generated artifacts are tracked
         run: |
-          if git ls-files | grep -E '(^|/)\.env$|\.db$|\.joblib$|backend/data|lab_admin|node_modules/|\.venv/'; then
+          if git ls-files | grep -E '(^|/)\.env$|\.db$|\.sqlite$|\.sql$|\.joblib$|backend/data|backups/|lab_admin|node_modules/|\.venv/'; then
             echo "ERROR: Sensitive or generated artifact is tracked in Git!"
             exit 1
           fi
           echo "OK: No sensitive or generated artifacts tracked."
-      - name: Validate docker-compose configuration
+      - name: Scan tracked files for accidental secret prefixes
+        run: |
+          if git grep -nE '(BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|sswh_[A-Za-z0-9_-]{20,})' -- ':!.github/workflows/ci.yml' ':!docs/' ':!backend/tests/'; then
+            echo "ERROR: Potential secret detected in tracked files!"
+            exit 1
+          fi
+          echo "OK: No hardcoded secret prefixes found."
+      - name: Validate base and production Docker Compose configurations
         run: |
           cp .env.example .env
           docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
           rm -f .env
 
   docker-build-check:
     name: Docker Image Build Validation
     runs-on: ubuntu-latest
-    needs: [backend-tests, frontend-build]
+    needs: [backend-tests, frontend-build-and-audit, config-and-secret-check]
     steps:
       - uses: actions/checkout@v4
-      - name: Build backend and frontend Docker images
+      - name: Build backend, worker, and frontend Docker images
         run: |
           cp .env.example .env
-          docker compose build backend frontend
+          docker compose build backend worker frontend
           rm -f .env

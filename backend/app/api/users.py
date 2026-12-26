@@ -1,12 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from app.core.config import get_settings
+from app.core.rate_limit import enforce_rate_limit
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import require_roles
-from app.core.security import hash_password
-from app.models.models import AuditLog, User
+from app.core.security import generate_invite_token, hash_opaque_token, hash_password
+from app.models.models import AuditLog, OrganizationInvite, User
 from app.schemas.schemas import (
     AuditLogOut,
+    InviteCreateRequest,
+    InviteCreatedOut,
+    InviteOut,
     RoleUpdateRequest,
     UserCreateRequest,
     UserOut,
@@ -18,6 +24,8 @@ router = APIRouter(prefix="/users", tags=["Users & RBAC"])
 
 @router.get("", response_model=list[UserOut])
 def list_users(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     admin: User = Depends(require_roles("admin")),
 ):
@@ -25,6 +33,8 @@ def list_users(
         db.query(User)
         .filter(User.organization_id == admin.organization_id)
         .order_by(User.created_at.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
@@ -170,4 +180,66 @@ def list_audit_logs(
         .order_by(AuditLog.created_at.desc())
         .limit(limit)
         .all()
+    )
+
+
+@router.get("/invites", response_model=list[InviteOut])
+def list_org_invites(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("admin")),
+):
+    return (
+        db.query(OrganizationInvite)
+        .filter(OrganizationInvite.organization_id == admin.organization_id)
+        .order_by(OrganizationInvite.created_at.desc())
+        .limit(100)
+        .all()
+    )
+
+
+@router.post("/invites", response_model=InviteCreatedOut, status_code=status.HTTP_201_CREATED)
+def create_org_invite(
+    payload: InviteCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_roles("admin")),
+):
+    enforce_rate_limit(
+        request,
+        "org_invite",
+        get_settings().AUTH_RATE_LIMIT_PER_MINUTE,
+        60,
+        organization_id=admin.organization_id,
+    )
+    clean_email = payload.email.lower().strip()
+    raw_token = generate_invite_token()
+    invite = OrganizationInvite(
+        organization_id=admin.organization_id,
+        email=clean_email,
+        role=payload.role,
+        token_hash=hash_opaque_token(raw_token),
+        created_by_id=admin.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=payload.expires_hours),
+    )
+    db.add(invite)
+    db.flush()
+    db.add(
+        AuditLog(
+            organization_id=admin.organization_id,
+            user_id=admin.id,
+            action="create_invite",
+            resource=f"invite:{invite.id}",
+            details=f"Invited {clean_email} as {payload.role}",
+        )
+    )
+    db.commit()
+    db.refresh(invite)
+    return InviteCreatedOut(
+        id=invite.id,
+        email=invite.email,
+        role=invite.role,
+        expires_at=invite.expires_at,
+        used_at=invite.used_at,
+        created_at=invite.created_at,
+        invite_token=raw_token,
     )

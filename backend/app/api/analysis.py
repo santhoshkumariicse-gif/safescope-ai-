@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.rate_limit import enforce_rate_limit
 from app.models.models import AuditLog, CorrelatedFinding, Finding, User
 from app.schemas.schemas import CorrelatedFindingOut, CorrelationReviewRequest
 from app.services.correlation_engine import run_correlation
@@ -14,6 +16,8 @@ ml_router = APIRouter(prefix="/ml", tags=["ML & SHAP Explainability"])
 
 @corr_router.get("", response_model=list[CorrelatedFindingOut])
 def list_correlations(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -21,6 +25,8 @@ def list_correlations(
         db.query(CorrelatedFinding)
         .filter(CorrelatedFinding.organization_id == current_user.organization_id)
         .order_by(CorrelatedFinding.correlation_score.desc())
+        .offset(offset)
+        .limit(limit)
         .all()
     )
 
@@ -90,9 +96,17 @@ def ml_status(_: User = Depends(get_current_user)):
 
 @ml_router.post("/predict-all")
 def predict_all_findings(
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("admin", "analyst")),
 ):
+    enforce_rate_limit(
+        request,
+        "ml_predict_all",
+        get_settings().ML_RATE_LIMIT_PER_MINUTE,
+        60,
+        organization_id=current_user.organization_id,
+    )
     findings = db.query(Finding).filter(Finding.organization_id == current_user.organization_id).all()
     result = score_findings_batch(findings)
     db.commit()

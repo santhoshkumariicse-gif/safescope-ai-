@@ -66,13 +66,20 @@ export default function Reports() {
       <ErrorBanner message={error} onDismiss={() => setError('')} />
 
       {!demoMode && (
-        <form onSubmit={generateReport} className="cyber-card p-5 flex flex-col sm:flex-row gap-3">
-          <input
-            className="cyber-input flex-1"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            required
-          />
+        <form onSubmit={generateReport} className="cyber-card p-5 flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex-1">
+            <label htmlFor="report-title" className="block text-xs text-slate-300 mb-1">
+              Report Title
+            </label>
+            <input
+              id="report-title"
+              name="title"
+              className="cyber-input w-full"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+            />
+          </div>
           <button type="submit" disabled={creating} className="cyber-btn-primary">
             <Plus className="w-4 h-4" />
             {creating ? 'Generating...' : 'Generate PDF Report'}

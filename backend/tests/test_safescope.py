@@ -41,6 +41,16 @@ def _sign(body: bytes, secret: str = "test-webhook-secret") -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
+@pytest.fixture(autouse=True)
+def _ensure_safescope_webhook_secret(monkeypatch):
+    # Prevent cross-module env overrides when multiple pytest files run in one process
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "test-webhook-secret")
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 def test_health_endpoint():
     r = client.get("/api/v1/health")
     assert r.status_code == 200
@@ -57,12 +67,23 @@ def test_auth_rbac_and_repositories():
     admin_token = r1.json()["access_token"]
     assert r1.json()["user"]["role"] == "admin"
 
-    # Second registered user becomes analyst
+    # Second user joins Default Organization ONLY via explicit admin invitation (ENT-C01 fix)
+    inv = client.post(
+        "/api/v1/users/invites",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"email": "analyst@example.com", "role": "analyst"},
+    )
+    assert inv.status_code == 201, inv.text
     r2 = client.post(
         "/api/v1/auth/register",
-        json={"full_name": "Analyst User", "email": "analyst@example.com", "password": "StrongPassword123"},
+        json={
+            "full_name": "Analyst User",
+            "email": "analyst@example.com",
+            "password": "StrongPassword123",
+            "invite_token": inv.json()["invite_token"],
+        },
     )
-    assert r2.status_code == 201
+    assert r2.status_code == 201, r2.text
     analyst_token = r2.json()["access_token"]
     assert r2.json()["user"]["role"] == "analyst"
 
@@ -728,8 +749,11 @@ def test_v1_multi_org_isolation_logout_audit_and_hardening():
     )
     assert site_a.status_code == 201
     site_a_id = site_a.json()["id"]
-    site_a_tok = site_a.json()["verification_token"]
-    assert site_a_tok is not None
+    # Phase 6: self-echo verification_token is disabled/hidden for non-local_lab targets
+    assert site_a.json()["verification_token"] is None
+    ch_a = client.post(f"/api/v1/websites/{site_a_id}/challenges/dns-txt", headers=a_headers)
+    assert ch_a.status_code == 201
+    site_a_tok = ch_a.json()["expected_value"]
 
     rep_a = client.post("/api/v1/reports/generate", headers=a_headers, json={"title": "Alpha Confidential"})
     assert rep_a.status_code == 200
@@ -740,6 +764,7 @@ def test_v1_multi_org_isolation_logout_audit_and_hardening():
     assert client.delete(f"/api/v1/repositories/{repo_a_id}", headers=b_headers).status_code == 404
     assert client.get("/api/v1/websites", headers=b_headers).json() == []
     assert client.post(f"/api/v1/websites/{site_a_id}/verify", headers=b_headers, json={"verification_token": site_a_tok}).status_code == 404
+    assert client.get(f"/api/v1/websites/{site_a_id}/challenges", headers=b_headers).status_code == 404
     assert client.delete(f"/api/v1/websites/{site_a_id}", headers=b_headers).status_code == 404
     assert client.get("/api/v1/findings/paginated", headers=b_headers).json()["total"] == 0
     assert client.get("/api/v1/reports", headers=b_headers).json() == []
