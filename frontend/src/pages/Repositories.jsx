@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { GitBranch, KeyRound, Play, Plus, RefreshCw, ShieldOff, Trash2 } from 'lucide-react';
 import api, { extractErrorMessage } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { DEMO_MODE_ALLOWED, useAuth } from '../context/AuthContext';
 import { SAMPLE_REPOS } from '../data/sampleData';
 import { EmptyState, ErrorBanner, Modal, StatusBadge } from '../components/UI';
 
 export default function Repositories() {
   const { demoMode, user } = useAuth();
+  const useDemo = DEMO_MODE_ALLOWED && demoMode;
   const isAdmin = user?.role === 'admin';
-  const [repos, setRepos] = useState(demoMode ? SAMPLE_REPOS : []);
+  const [repos, setRepos] = useState(useDemo ? SAMPLE_REPOS : []);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');

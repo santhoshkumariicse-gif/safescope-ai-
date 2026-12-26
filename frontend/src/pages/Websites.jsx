@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Globe, Play, Plus, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import api, { extractErrorMessage } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { DEMO_MODE_ALLOWED, useAuth } from '../context/AuthContext';
 import { SAMPLE_WEBSITES } from '../data/sampleData';
 import { EmptyState, ErrorBanner, Modal, StatusBadge } from '../components/UI';
 
@@ -15,7 +15,8 @@ const CHALLENGE_BADGE = {
 
 export default function Websites() {
   const { demoMode } = useAuth();
-  const [sites, setSites] = useState(demoMode ? SAMPLE_WEBSITES : []);
+  const useDemo = DEMO_MODE_ALLOWED && demoMode;
+  const [sites, setSites] = useState(useDemo ? SAMPLE_WEBSITES : []);
   const [challengesBySite, setChallengesBySite] = useState({});
   const [activeChallengeToken, setActiveChallengeToken] = useState({}); // in-memory only, never localStorage
   const [manualTokens, setManualTokens] = useState({});

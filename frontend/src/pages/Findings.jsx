@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import api, { extractErrorMessage } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { DEMO_MODE_ALLOWED, useAuth } from '../context/AuthContext';
 import { SAMPLE_DASHBOARD } from '../data/sampleData';
 import { EmptyState, ErrorBanner, Modal, SeverityBadge, StatusBadge } from '../components/UI';
 
 export default function Findings() {
   const { demoMode } = useAuth();
-  const [findings, setFindings] = useState(demoMode ? SAMPLE_DASHBOARD.recent_findings : []);
-  const [totalCount, setTotalCount] = useState(demoMode ? SAMPLE_DASHBOARD.recent_findings.length : 0);
+  const useDemo = DEMO_MODE_ALLOWED && demoMode;
+  const [findings, setFindings] = useState(useDemo ? SAMPLE_DASHBOARD.recent_findings : []);
+  const [totalCount, setTotalCount] = useState(useDemo ? SAMPLE_DASHBOARD.recent_findings.length : 0);
   const [offset, setOffset] = useState(0);
   const pageSize = 25;
   const [filterSeverity, setFilterSeverity] = useState('');

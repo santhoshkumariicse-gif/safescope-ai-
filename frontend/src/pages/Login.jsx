@@ -6,7 +6,7 @@ import { extractErrorMessage } from '../api/client';
 import { ErrorBanner } from '../components/UI';
 
 export default function Login() {
-  const { login, verifyMfa, enterDemoMode } = useAuth();
+  const { login, verifyMfa, enterDemoMode, demoModeAllowed, sessionExpired } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -64,6 +64,12 @@ export default function Login() {
             Sign in to monitor authorized code & web applications
           </p>
         </div>
+
+        {sessionExpired && !error && (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+            Your session expired or authentication is required. Please sign in to view live scan data.
+          </div>
+        )}
 
         <ErrorBanner message={error} onDismiss={() => setError('')} />
 
@@ -145,10 +151,12 @@ export default function Login() {
         )}
 
         <div className="mt-5 pt-5 border-t border-cyber-border space-y-3">
-          <button onClick={handleDemo} className="w-full cyber-btn-secondary py-2.5">
-            <Eye className="w-4 h-4 text-amber-300" />
-            Explore UI Preview (Labelled Sample Data)
-          </button>
+          {demoModeAllowed && (
+            <button onClick={handleDemo} className="w-full cyber-btn-secondary py-2.5">
+              <Eye className="w-4 h-4 text-amber-300" />
+              Explore UI Preview (Dev Only — Sample Data)
+            </button>
+          )}
           <p className="text-center text-xs text-slate-400">
             New to SafeScope AI?{' '}
             <Link to="/register" className="text-cyan-400 hover:text-cyan-300 font-medium">

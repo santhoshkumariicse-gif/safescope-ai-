@@ -1,12 +1,24 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import api, { readCookie, refreshAccessToken, setAccessToken } from '../api/client';
 
+// Sample/preview mode can ONLY be enabled explicitly in non-production dev builds.
+// It is permanently disabled in production builds (import.meta.env.PROD === true).
+export const DEMO_MODE_ALLOWED =
+  !import.meta.env.PROD && import.meta.env.VITE_ENABLE_DEMO_MODE === 'true';
+
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setTokenState] = useState(null);
-  const [demoMode, setDemoMode] = useState(() => localStorage.getItem('safescope_demo') === 'true');
+  const [demoMode, setDemoMode] = useState(() => {
+    if (!DEMO_MODE_ALLOWED) {
+      localStorage.removeItem('safescope_demo');
+      return false;
+    }
+    return localStorage.getItem('safescope_demo') === 'true';
+  });
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const applySession = (accessToken, userData) => {
@@ -14,7 +26,8 @@ export function AuthProvider({ children }) {
     setTokenState(accessToken);
     setUser(userData);
     setDemoMode(false);
-    localStorage.setItem('safescope_demo', 'false');
+    setSessionExpired(false);
+    localStorage.removeItem('safescope_demo');
     // Remove any legacy token previously saved in localStorage
     localStorage.removeItem('safescope_token');
     localStorage.removeItem('safescope_user');
@@ -26,6 +39,8 @@ export function AuthProvider({ children }) {
       setTokenState(null);
       setUser(null);
       setDemoMode(false);
+      setSessionExpired(true);
+      localStorage.removeItem('safescope_demo');
     };
     window.addEventListener('safescope:unauthorized', onUnauthorized);
     return () => window.removeEventListener('safescope:unauthorized', onUnauthorized);
@@ -33,7 +48,10 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     localStorage.removeItem('safescope_token');
-    if (demoMode) {
+    if (!DEMO_MODE_ALLOWED) {
+      localStorage.removeItem('safescope_demo');
+    }
+    if (DEMO_MODE_ALLOWED && demoMode) {
       setUser({
         id: 0,
         full_name: 'Demo Preview Analyst (NOT REAL DATA)',
@@ -59,6 +77,7 @@ export function AuthProvider({ children }) {
         setAccessToken(null);
         setTokenState(null);
         setUser(null);
+        setSessionExpired(true);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -107,6 +126,11 @@ export function AuthProvider({ children }) {
   };
 
   const enterDemoMode = () => {
+    if (!DEMO_MODE_ALLOWED) {
+      localStorage.removeItem('safescope_demo');
+      setDemoMode(false);
+      return;
+    }
     setAccessToken(null);
     setTokenState(null);
     const demoUser = {
@@ -118,6 +142,7 @@ export function AuthProvider({ children }) {
     };
     localStorage.setItem('safescope_demo', 'true');
     setDemoMode(true);
+    setSessionExpired(false);
     setUser(demoUser);
   };
 
@@ -136,16 +161,21 @@ export function AuthProvider({ children }) {
     setTokenState(null);
     setUser(null);
     setDemoMode(false);
+    setSessionExpired(false);
   };
+
+  const effectiveDemoMode = DEMO_MODE_ALLOWED && demoMode;
 
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
-        demoMode,
+        demoMode: effectiveDemoMode,
+        demoModeAllowed: DEMO_MODE_ALLOWED,
+        sessionExpired,
         loading,
-        isAuthenticated: Boolean(user && (token || demoMode)),
+        isAuthenticated: Boolean(user && (token || effectiveDemoMode)),
         login,
         verifyMfa,
         register,

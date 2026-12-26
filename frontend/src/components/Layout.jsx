@@ -31,12 +31,13 @@ const navItems = [
 ];
 
 export default function Layout({ children }) {
-  const { user, demoMode, logout } = useAuth();
+  const { user, demoMode, demoModeAllowed, logout } = useAuth();
+  const showDemo = Boolean(demoModeAllowed && demoMode);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const visibleItems = navItems.filter(
-    (item) => !item.roles || demoMode || item.roles.includes(user?.role)
+    (item) => !item.roles || showDemo || item.roles.includes(user?.role)
   );
 
   const handleLogout = () => {
@@ -105,7 +106,7 @@ export default function Layout({ children }) {
             <p className="text-sm font-medium text-slate-100 truncate">{user?.full_name}</p>
             <p className="text-xs text-slate-400 truncate">{user?.email}</p>
             <span className="mt-1.5 inline-block px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider rounded bg-slate-800 border border-slate-700 text-cyan-300">
-              {demoMode ? 'demo preview' : user?.role || 'viewer'}
+              {showDemo ? 'demo preview' : user?.role || 'viewer'}
             </span>
           </div>
           <button onClick={handleLogout} className="w-full cyber-btn-secondary">
@@ -131,18 +132,18 @@ export default function Layout({ children }) {
           <div className="flex items-center gap-2">
             <span
               className={`px-2.5 py-1 rounded-full text-xs font-medium border ${
-                demoMode
+                showDemo
                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
                   : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
               }`}
             >
-              {demoMode ? 'UI Preview Mode' : 'Live API Connected'}
+              {showDemo ? 'UI Preview Mode (Dev Only)' : 'Live API Connected'}
             </span>
           </div>
         </header>
 
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
-          {demoMode && (
+          {showDemo && (
             <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 font-medium">
               {SAMPLE_LABEL} — Sign in with a real backend account to view PostgreSQL/SQLite scan results.
             </div>

@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, RefreshCw } from 'lucide-react';
 import api, { extractErrorMessage } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { DEMO_MODE_ALLOWED, useAuth } from '../context/AuthContext';
 import { SAMPLE_DASHBOARD } from '../data/sampleData';
 import { EmptyState, ErrorBanner, StatusBadge } from '../components/UI';
 
 export default function Scans() {
   const { demoMode } = useAuth();
-  const [scans, setScans] = useState(demoMode ? SAMPLE_DASHBOARD.recent_scans : []);
+  const useDemo = DEMO_MODE_ALLOWED && demoMode;
+  const [scans, setScans] = useState(useDemo ? SAMPLE_DASHBOARD.recent_scans : []);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 

@@ -106,11 +106,18 @@ api.interceptors.response.use(
 
 export function extractErrorMessage(err, fallback = 'An unexpected error occurred.') {
   if (!err) return fallback;
+  if (!err.response) {
+    return 'API unavailable. Confirm the SafeScope backend service is running.';
+  }
+  const status = err.response.status;
   const detail = err.response?.data?.detail;
-  if (typeof detail === 'string') return detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
   if (Array.isArray(detail) && detail.length > 0) {
     return detail.map((d) => d.msg || JSON.stringify(d)).join('; ');
   }
+  if (status === 401) return 'Authentication required or session expired. Please sign in again.';
+  if (status === 403) return 'Permission denied. Your role or organization cannot access this resource.';
+  if (status >= 500) return 'Server error while loading live data. Please try again.';
   return err.message || fallback;
 }
 

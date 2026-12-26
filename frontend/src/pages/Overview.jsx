@@ -20,9 +20,9 @@ import {
   YAxis,
 } from 'recharts';
 import api, { extractErrorMessage } from '../api/client';
-import { useAuth } from '../context/AuthContext';
+import { DEMO_MODE_ALLOWED, useAuth } from '../context/AuthContext';
 import { SAMPLE_DASHBOARD } from '../data/sampleData';
-import { ErrorBanner, SeverityBadge, StatCard, StatusBadge } from '../components/UI';
+import { EmptyState, ErrorBanner, SeverityBadge, StatCard, StatusBadge } from '../components/UI';
 
 const SEVERITY_COLORS = {
   Critical: '#f43f5e',
@@ -36,12 +36,13 @@ const ML_COLORS = ['#f43f5e', '#f59e0b', '#10b981', '#64748b'];
 
 export default function Overview() {
   const { demoMode } = useAuth();
-  const [data, setData] = useState(demoMode ? SAMPLE_DASHBOARD : null);
-  const [loading, setLoading] = useState(!demoMode);
+  const useDemo = DEMO_MODE_ALLOWED && demoMode;
+  const [data, setData] = useState(useDemo ? SAMPLE_DASHBOARD : null);
+  const [loading, setLoading] = useState(!useDemo);
   const [error, setError] = useState('');
 
   const loadDashboard = async () => {
-    if (demoMode) {
+    if (useDemo) {
       setData(SAMPLE_DASHBOARD);
       setLoading(false);
       return;
@@ -52,6 +53,7 @@ export default function Overview() {
       const res = await api.get('/dashboard/overview');
       setData(res.data);
     } catch (err) {
+      setData(null);
       setError(extractErrorMessage(err, 'Failed to load dashboard overview.'));
     } finally {
       setLoading(false);
@@ -61,11 +63,23 @@ export default function Overview() {
   useEffect(() => {
     loadDashboard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [demoMode]);
+  }, [useDemo]);
 
   const summary = data?.summary || {};
   const sevData = data?.severity_distribution || [];
   const mlData = data?.ml_distribution || [];
+  const recentFindings = data?.recent_findings || [];
+  const recentScans = data?.recent_scans || [];
+  const isCompletelyEmpty =
+    !loading &&
+    !error &&
+    data !== null &&
+    (summary.repositories_count ?? 0) === 0 &&
+    (summary.websites_count ?? 0) === 0 &&
+    (summary.total_findings ?? 0) === 0 &&
+    (summary.correlated_count ?? 0) === 0 &&
+    recentScans.length === 0 &&
+    recentFindings.length === 0;
 
   return (
     <div className="space-y-6">
@@ -84,6 +98,24 @@ export default function Overview() {
 
       <ErrorBanner message={error} onDismiss={() => setError('')} />
 
+      {loading && !data ? (
+        <div className="cyber-card p-10 text-center text-sm text-slate-400">
+          Loading live security overview...
+        </div>
+      ) : error && !data ? (
+        <EmptyState
+          icon={ShieldAlert}
+          title="Unable to load live scan data"
+          description={error}
+        />
+      ) : isCompletelyEmpty ? (
+        <EmptyState
+          icon={Activity}
+          title="No scan data available yet"
+          description="No scan data available yet. Start an authorized scan to see results."
+        />
+      ) : (
+      <>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           label="Repositories"
@@ -143,8 +175,8 @@ export default function Overview() {
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full flex items-center justify-center text-sm text-slate-500">
-                No findings recorded yet. Trigger a scan to populate real data.
+              <div className="h-full flex items-center justify-center text-sm text-slate-500 text-center px-4">
+                No scan data available yet. Start an authorized scan to see results.
               </div>
             )}
           </div>
@@ -200,10 +232,10 @@ export default function Overview() {
             Recent Findings
           </h2>
           <div className="space-y-3">
-            {(data?.recent_findings || []).length === 0 ? (
-              <p className="text-sm text-slate-500 py-6 text-center">No findings recorded yet.</p>
+            {recentFindings.length === 0 ? (
+              <p className="text-sm text-slate-500 py-6 text-center">No scan data available yet. Start an authorized scan to see results.</p>
             ) : (
-              data.recent_findings.map((f) => (
+              recentFindings.map((f) => (
                 <div
                   key={f.id}
                   className="p-3.5 rounded-lg bg-cyber-surface border border-cyber-border flex flex-col gap-2"
@@ -230,10 +262,10 @@ export default function Overview() {
             Recent Security Scans
           </h2>
           <div className="space-y-3">
-            {(data?.recent_scans || []).length === 0 ? (
+            {recentScans.length === 0 ? (
               <p className="text-sm text-slate-500 py-6 text-center">No scans executed yet.</p>
             ) : (
-              data.recent_scans.map((s) => (
+              recentScans.map((s) => (
                 <div
                   key={s.id}
                   className="p-3.5 rounded-lg bg-cyber-surface border border-cyber-border flex items-center justify-between gap-3"
@@ -253,6 +285,8 @@ export default function Overview() {
           </div>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
