@@ -3,7 +3,13 @@ FROM python:3.12-slim
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    SEMGREP_SEND_METRICS=off \
+    SEMGREP_ENABLE_VERSION_CHECK=0 \
+    SEMGREP_SETTINGS_FILE=/tmp/semgrep/settings.yml \
+    SEMGREP_LOG_FILE=/tmp/semgrep/semgrep.log \
+    SEMGREP_USER_LOG_FILE=/tmp/semgrep/semgrep.log \
+    SEMGREP_VERSION_CACHE_PATH=/tmp/semgrep/version_cache
 
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev git && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 safescope \

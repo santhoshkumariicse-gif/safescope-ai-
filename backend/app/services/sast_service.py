@@ -267,7 +267,22 @@ def run_semgrep_scan(
     safe_env = {
         k: v
         for k, v in os.environ.items()
-        if k in {"PATH", "HOME", "USER", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT"}
+        if k in {
+            "PATH",
+            "HOME",
+            "USER",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "LANG",
+            "LC_ALL",
+            "SYSTEMROOT",
+            "SEMGREP_SETTINGS_FILE",
+            "SEMGREP_LOG_FILE",
+            "SEMGREP_USER_LOG_FILE",
+            "SEMGREP_VERSION_CACHE_PATH",
+            "SEMGREP_ENABLE_VERSION_CHECK",
+        }
     }
     safe_env["SEMGREP_SEND_METRICS"] = "off"
 
